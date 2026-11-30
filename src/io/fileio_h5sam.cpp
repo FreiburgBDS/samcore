@@ -51,6 +51,44 @@ const std::string* as_string(const extra_value& v) {
     return std::get_if<std::string>(&v);
 }
 
+// Strict coercions for the optional typed fields: a value of the wrong
+// type yields nullopt so the caller keeps it in `extra` instead of
+// silently turning it into 0 / false.
+
+std::optional<double> opt_double(const extra_value& v) {
+    if (std::holds_alternative<double>(v)) return std::get<double>(v);
+    if (std::holds_alternative<std::int64_t>(v))
+        return static_cast<double>(std::get<std::int64_t>(v));
+    return std::nullopt;
+}
+
+std::optional<std::int64_t> opt_int(const extra_value& v) {
+    if (std::holds_alternative<std::int64_t>(v)) return std::get<std::int64_t>(v);
+    return std::nullopt;
+}
+
+std::optional<bool> opt_bool(const extra_value& v) {
+    // Booleans are stored as uint8 and may come back as integers.
+    if (std::holds_alternative<bool>(v)) return std::get<bool>(v);
+    if (std::holds_alternative<std::int64_t>(v)) {
+        const auto i = std::get<std::int64_t>(v);
+        if (i == 0 || i == 1) return i == 1;
+    }
+    return std::nullopt;
+}
+
+// Assign `parsed` to `field` when the type fit; otherwise keep the raw
+// value in `extra` so nothing is lost.
+template <class T>
+void set_or_extra(std::optional<T>& field, std::optional<T> parsed,
+                  extra_map& extra, const std::string& name, extra_value v) {
+    if (parsed) {
+        field = std::move(parsed);
+    } else {
+        extra[name] = std::move(v);
+    }
+}
+
 sam_header read_header_group(H5::Group& group) {
     sam_header header;
     const int n = group.getNumAttrs();
@@ -88,6 +126,16 @@ sam_header read_header_group(H5::Group& group) {
             if (const auto* s = as_string(v)) header.cellid = *s;
         } else if (name == "downsample_factor") {
             header.downsample_factor = as_int(v);
+        } else if (name == "volts_per_lsb") {
+            set_or_extra(header.volts_per_lsb, opt_double(v), header.extra, name, v);
+        } else if (name == "input_range_v") {
+            set_or_extra(header.input_range_v, opt_double(v), header.extra, name, v);
+        } else if (name == "adc_bits") {
+            set_or_extra(header.adc_bits, opt_int(v), header.extra, name, v);
+        } else if (name == "gain_db") {
+            set_or_extra(header.gain_db, opt_double(v), header.extra, name, v);
+        } else if (name == "polarity_positive") {
+            set_or_extra(header.polarity_positive, opt_bool(v), header.extra, name, v);
         } else {
             header.extra[name] = std::move(v);
         }
@@ -109,7 +157,34 @@ void write_header_group(H5::Group& group, const sam_header& header) {
     write_string_attr(group, "transducer_through", header.transducer_through);
     write_string_attr(group, "cellid", header.cellid);
     write_int_attr(group, "downsample_factor", header.downsample_factor);
+    // Optional fields are written only when known.
+    std::vector<std::string> written;
+    if (header.volts_per_lsb) {
+        write_double_attr(group, "volts_per_lsb", *header.volts_per_lsb);
+        written.emplace_back("volts_per_lsb");
+    }
+    if (header.input_range_v) {
+        write_double_attr(group, "input_range_v", *header.input_range_v);
+        written.emplace_back("input_range_v");
+    }
+    if (header.adc_bits) {
+        write_int_attr(group, "adc_bits", *header.adc_bits);
+        written.emplace_back("adc_bits");
+    }
+    if (header.gain_db) {
+        write_double_attr(group, "gain_db", *header.gain_db);
+        written.emplace_back("gain_db");
+    }
+    if (header.polarity_positive) {
+        write_bool_attr(group, "polarity_positive", *header.polarity_positive);
+        written.emplace_back("polarity_positive");
+    }
     for (const auto& [key, value] : header.extra) {
+        // A typed field that is set wins over an `extra` entry of the same
+        // name (HDF5 cannot hold two attributes with one name).
+        if (std::find(written.begin(), written.end(), key) != written.end()) {
+            continue;
+        }
         if (std::holds_alternative<std::int64_t>(value)) {
             write_int_attr(group, key, std::get<std::int64_t>(value));
         } else if (std::holds_alternative<double>(value)) {

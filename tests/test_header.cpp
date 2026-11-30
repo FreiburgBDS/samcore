@@ -16,6 +16,11 @@ TEST(sam_header, ConstructorAndDefaults) {
     EXPECT_TRUE(h.quality);
     EXPECT_EQ(h.downsample_factor, 1);
     EXPECT_TRUE(h.extra.empty());
+    EXPECT_FALSE(h.volts_per_lsb.has_value());
+    EXPECT_FALSE(h.input_range_v.has_value());
+    EXPECT_FALSE(h.adc_bits.has_value());
+    EXPECT_FALSE(h.gain_db.has_value());
+    EXPECT_FALSE(h.polarity_positive.has_value());
 }
 
 TEST(sam_header, TimeAxis) {
@@ -64,4 +69,19 @@ TEST(sam_header, HashIncludesExtra) {
     EXPECT_NE(a.hash(), b.hash());
     sam_header c = a;
     EXPECT_EQ(a.hash(), c.hash());
+}
+
+TEST(sam_header, OptionalFieldsInEqualityAndHash) {
+    sam_header a(1, 1, 10, 1, 0, 1);
+    sam_header b = a;
+    b.gain_db = 15.0;
+    EXPECT_NE(a, b);
+    EXPECT_NE(a.hash(), b.hash());
+    a.gain_db = 15.0;
+    EXPECT_EQ(a, b);
+    EXPECT_EQ(a.hash(), b.hash());
+    // An explicit false polarity differs from unknown.
+    b.polarity_positive = false;
+    EXPECT_NE(a, b);
+    EXPECT_NE(a.hash(), b.hash());
 }

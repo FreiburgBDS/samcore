@@ -200,6 +200,14 @@ The two formats are the core of the package:
   | `downsample_factor` | decimation factor already applied | — |
   | `interpolated`, `quality` | acquisition flags | — |
   | `mode`, `transducer_in`, `transducer_through`, `cellid` | acquisition strings | — |
+  | `volts_per_lsb` | volts per int8 count of `data` (`data * volts_per_lsb` = V); set from the instrument's ADC range and resolution at conversion time | V |
+  | `input_range_v` | ADC input range as reported by the instrument (provenance for `volts_per_lsb`) | V |
+  | `adc_bits` | ADC resolution | bits |
+  | `gain_db` | receiver gain | dB |
+  | `polarity_positive` | signal polarity; `false` means the stored signal is inverted | — |
+
+  On read, an optional attribute of an unexpected type is kept in `extra`
+  instead of being coerced.
 
   Arbitrary extra attributes are preserved on round-trip.  Spectral APIs
   return frequency bins in **Hz** and STFT/spectrogram time bins in

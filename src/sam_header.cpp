@@ -45,6 +45,9 @@ bool sam_header::operator==(const sam_header& o) const {
            transducer_in == o.transducer_in &&
            transducer_through == o.transducer_through &&
            cellid == o.cellid && downsample_factor == o.downsample_factor &&
+           volts_per_lsb == o.volts_per_lsb &&
+           input_range_v == o.input_range_v && adc_bits == o.adc_bits &&
+           gain_db == o.gain_db && polarity_positive == o.polarity_positive &&
            extra == o.extra;
 }
 
@@ -64,6 +67,12 @@ size_t sam_header::hash() const {
     mix(std::hash<std::string>{}(transducer_through));
     mix(std::hash<std::string>{}(cellid));
     mix(std::hash<std::int64_t>{}(downsample_factor));
+    // std::hash<std::optional<T>> hashes nullopt distinctly from values.
+    mix(std::hash<std::optional<double>>{}(volts_per_lsb));
+    mix(std::hash<std::optional<double>>{}(input_range_v));
+    mix(std::hash<std::optional<std::int64_t>>{}(adc_bits));
+    mix(std::hash<std::optional<double>>{}(gain_db));
+    mix(std::hash<std::optional<bool>>{}(polarity_positive));
     for (const auto& [key, value] : extra) {
         mix(std::hash<std::string>{}(key));
         std::visit(

@@ -513,7 +513,7 @@ class TestSAMHeader:
         assert hdr2.extra == extra_in
 
     def test_extra_roundtrip_mixed(self, tmp_path):
-        extra_in = {"operator": "Bob", "gain_db": 6.0, "notes": ["check"]}
+        extra_in = {"operator": "Bob", "water_temp_c": 6.0, "notes": ["check"]}
         hdr = SAMHeader(4, 10, 500, 2500.0, 0, 1.0, extra=extra_in)
         data = np.zeros((40, 500), dtype=np.int8)
         out = str(tmp_path / "extra_mixed.h5sam")
@@ -532,6 +532,40 @@ class TestSAMHeader:
         samcore_io.write_h5sam(out, data, hdr, labels)
         _, hdr2, _, _ = samcore_io.read_h5sam(out)
         assert hdr2.extra == {}
+
+    def test_optional_fields_default_none(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        for name in ("volts_per_lsb", "input_range_v", "adc_bits", "gain_db",
+                     "polarity_positive"):
+            assert getattr(h, name) is None
+            assert name not in h.to_json()
+
+    def test_optional_fields_roundtrip(self, tmp_path):
+        hdr = SAMHeader(4, 10, 500, 625.0, 0, 400.0, mode="through",
+                        volts_per_lsb=0.5 / 127, input_range_v=0.5,
+                        adc_bits=8, gain_db=15.0, polarity_positive=False)
+        js = hdr.to_json()
+        assert js["gain_db"] == 15.0
+        assert js["polarity_positive"] is False
+        data = np.zeros((40, 500), dtype=np.int8)
+        out = str(tmp_path / "calib.h5sam")
+        samcore.io.write_h5sam(out, data, hdr,
+                               SAMLabels.create_unlabeled(40))
+        _, hdr2, _, _ = samcore.io.read_h5sam(out)
+        assert hdr2 == hdr
+        assert hdr2.volts_per_lsb == pytest.approx(0.5 / 127)
+        assert hdr2.adc_bits == 8
+        assert hdr2.polarity_positive is False
+        assert hdr2.extra == {}
+
+    def test_optional_fields_settable_and_clearable(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        h.gain_db = 20.0
+        assert h.gain_db == 20.0
+        assert h != SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        h.gain_db = None
+        assert h.gain_db is None
+        assert h == SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
 
     def test_set_extra_types(self):
         h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)

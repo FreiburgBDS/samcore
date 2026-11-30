@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -56,6 +57,16 @@ public:
     std::string transducer_through;
     std::string cellid;
     std::int64_t downsample_factor = 1;
+
+    // Optional acquisition calibration.  Unset (nullopt)
+    // means unknown; unset fields are omitted from the file and from
+    // to_json().  Set them at conversion time from the instrument export.
+    std::optional<double> volts_per_lsb;     // V per int8 count of `data`
+    std::optional<double> input_range_v;     // ADC input range as reported, V
+    std::optional<std::int64_t> adc_bits;    // ADC resolution, bits
+    std::optional<double> gain_db;           // receiver gain, dB
+    std::optional<bool> polarity_positive;   // false: signal stored inverted
+
     extra_map extra;
 };
 

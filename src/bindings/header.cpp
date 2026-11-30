@@ -22,7 +22,14 @@ nb::object header_to_dict(const sam_header& h) {
     d["transducer_through"] = h.transducer_through;
     d["cellid"] = h.cellid;
     d["downsample_factor"] = h.downsample_factor;
+    // Optional fields appear only when set, mirroring the file layout.
+    if (h.volts_per_lsb) d["volts_per_lsb"] = *h.volts_per_lsb;
+    if (h.input_range_v) d["input_range_v"] = *h.input_range_v;
+    if (h.adc_bits) d["adc_bits"] = *h.adc_bits;
+    if (h.gain_db) d["gain_db"] = *h.gain_db;
+    if (h.polarity_positive) d["polarity_positive"] = *h.polarity_positive;
     for (const auto& [k, v] : h.extra) {
+        if (d.contains(k.c_str())) continue; // typed field wins
         if (std::holds_alternative<std::int64_t>(v)) {
             d[k.c_str()] = nb::cast(std::get<std::int64_t>(v));
         } else if (std::holds_alternative<double>(v)) {
@@ -80,6 +87,20 @@ void bind_header(nb::module_& m) {
                                    "downsample_factor : int\n"
                                    "    Factor by which the acquisition was "
                                    "downsampled.\n"
+                                   "volts_per_lsb : float or None\n"
+                                   "    Volts per int8 count of the stored "
+                                   "signals; multiply ``data`` by it to get "
+                                   "volts.\n"
+                                   "input_range_v : float or None\n"
+                                   "    ADC input range in V, as reported by "
+                                   "the instrument.\n"
+                                   "adc_bits : int or None\n"
+                                   "    ADC resolution in bits.\n"
+                                   "gain_db : float or None\n"
+                                   "    Receiver gain in dB.\n"
+                                   "polarity_positive : bool or None\n"
+                                   "    Signal polarity; False means the "
+                                   "stored signal is inverted.\n"
                                    "extra : dict\n"
                                    "    Additional metadata as key-value pairs.")
         .def(nb::init<>())
@@ -90,7 +111,11 @@ void bind_header(nb::module_& m) {
                 const std::string& mode, const std::string& transducer_in,
                 const std::string& transducer_through,
                 const std::string& cellid, std::int64_t downsample_factor,
-                nb::object extra) {
+                nb::object extra, std::optional<double> volts_per_lsb,
+                std::optional<double> input_range_v,
+                std::optional<std::int64_t> adc_bits,
+                std::optional<double> gain_db,
+                std::optional<bool> polarity_positive) {
                  new (h) sam_header(scanspline, nlines, scanlen, samplerate,
                                     tzero, resolution, interpolated, quality,
                                     mode, transducer_in, transducer_through,
@@ -98,6 +123,11 @@ void bind_header(nb::module_& m) {
                  if (!extra.is_none()) {
                      h->extra = py_to_extra(extra);
                  }
+                 h->volts_per_lsb = volts_per_lsb;
+                 h->input_range_v = input_range_v;
+                 h->adc_bits = adc_bits;
+                 h->gain_db = gain_db;
+                 h->polarity_positive = polarity_positive;
              },
              nb::arg("scanspline"), nb::arg("nlines"), nb::arg("scanlen"),
              nb::arg("samplerate"), nb::arg("tzero"), nb::arg("resolution"),
@@ -105,6 +135,10 @@ void bind_header(nb::module_& m) {
              nb::arg("mode") = "", nb::arg("transducer_in") = "",
              nb::arg("transducer_through") = "", nb::arg("cellid") = "",
              nb::arg("downsample_factor") = 1, nb::arg("extra") = nb::none(),
+             nb::kw_only(), nb::arg("volts_per_lsb") = nb::none(),
+             nb::arg("input_range_v") = nb::none(),
+             nb::arg("adc_bits") = nb::none(), nb::arg("gain_db") = nb::none(),
+             nb::arg("polarity_positive") = nb::none(),
              "Create a SAM header.\n\n"
                      "Parameters\n"
                      "----------\n"
@@ -135,7 +169,12 @@ void bind_header(nb::module_& m) {
                      "downsample_factor : int, optional\n"
                      "    Downsampling factor applied to the acquisition.\n"
                      "extra : dict, optional\n"
-                     "    Additional metadata as key-value pairs.")
+                     "    Additional metadata as key-value pairs.\n"
+                     "volts_per_lsb, input_range_v, adc_bits, gain_db, "
+                     "polarity_positive : optional, "
+                     "keyword-only\n"
+                     "    Optional calibration/provenance fields; see the "
+                     "class docstring.  None means unknown.")
         .def_rw("scanspline", &sam_header::scanspline,
                 "Scans per line (grid columns).")
         .def_rw("nlines", &sam_header::nlines,
@@ -162,6 +201,17 @@ void bind_header(nb::module_& m) {
                 "Cell identifier.")
         .def_rw("downsample_factor", &sam_header::downsample_factor,
                 "Downsampling factor applied to the acquisition.")
+        .def_rw("volts_per_lsb", &sam_header::volts_per_lsb, nb::arg().none(),
+                "Volts per int8 count of the stored signals, or None.")
+        .def_rw("input_range_v", &sam_header::input_range_v, nb::arg().none(),
+                "ADC input range in V as reported by the instrument, or None.")
+        .def_rw("adc_bits", &sam_header::adc_bits, nb::arg().none(),
+                "ADC resolution in bits, or None.")
+        .def_rw("gain_db", &sam_header::gain_db, nb::arg().none(),
+                "Receiver gain in dB, or None.")
+        .def_rw("polarity_positive", &sam_header::polarity_positive,
+                nb::arg().none(),
+                "Signal polarity (False: stored inverted), or None.")
         .def_prop_rw("extra",
                      [](sam_header& h) { return extra_to_py(h.extra); },
                      [](sam_header& h, nb::object v) { h.extra = py_to_extra(v); },
