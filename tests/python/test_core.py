@@ -494,25 +494,23 @@ class TestSAMHeader:
         with pytest.raises(AttributeError):
             h.volts_per_lsb = 0.01  # read-only
 
-    def test_validate_calibration(self):
-        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0, input_range_v=0.5)
-        h.validate_calibration()
-        h.input_range_v = -0.5
+    def test_helpers_require_finite_positive_range(self, tmp_path):
+        hdr = SAMHeader(4, 10, 500, 625.0, 0, 1.0, input_range_v=-0.5)
+        assert not hdr.has_volts_calibration()
         with pytest.raises(ValueError):
-            h.validate_calibration()
-        h.input_range_v = 0.5
-        h.gain_db = float("nan")
+            hdr.volts_per_lsb
         with pytest.raises(ValueError):
-            h.validate_calibration()
-
-    def test_write_rejects_invalid_calibration(self, tmp_path):
-        hdr = SAMHeader(4, 10, 500, 625.0, 0, 1.0, input_range_v=0.0)
+            hdr.counts_to_volts(1.0)
+        # Stored as given: writing does not validate.
         data = np.zeros((40, 500), dtype=np.int8)
-        out = tmp_path / "bad.h5sam"
+        out = str(tmp_path / "neg_range.h5sam")
+        samcore.io.write_h5sam(out, data, hdr, SAMLabels.create_unlabeled(40))
+        _, hdr2, _, _ = samcore.io.read_h5sam(out)
+        assert hdr2.input_range_v == -0.5
+        hdr2.input_range_v = 0.5
+        hdr2.gain_db = float("nan")
         with pytest.raises(ValueError):
-            samcore.io.write_h5sam(str(out), data, hdr,
-                                   SAMLabels.create_unlabeled(40))
-        assert not out.exists()
+            hdr2.gain_linear()
 
     def test_gain_polarity_conversions(self):
         h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)

@@ -208,9 +208,10 @@ The two formats are the core of the package:
   instead of being coerced.  Samples are always one signed byte, so `input_range_v`
   alone fixes the amplitude scale: `SAMHeader.volts_per_lsb` is derived as
   `input_range_v / 127` and is not stored (ADC bit depth is not stored
-  either).  Writing rejects a non-finite or non-positive `input_range_v` and
-  a non-finite `gain_db` (`validate_calibration()`).  `SAMScan.volts()` and
-  `normalize_polarity()` apply the calibration.
+  either).  The fields are stored as given; a finite, positive
+  `input_range_v` (and finite `gain_db`) is only required by the helpers
+  that use them (`volts_per_lsb`, `counts_to_volts`, `SAMScan.volts()`, ...),
+  which raise otherwise.  `normalize_polarity()` applies the polarity.
 
   Arbitrary extra attributes are preserved on round-trip.  Spectral APIs
   return frequency bins in **Hz** and STFT/spectrogram time bins in

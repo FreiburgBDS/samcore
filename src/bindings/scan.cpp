@@ -441,7 +441,9 @@ void bind_scan(nb::module_& m) {
                       "Raises\n"
                       "------\n"
                       "ValueError\n"
-                      "    When ``header.input_range_v`` is None.")
+                      "    When ``header.input_range_v`` is None or not finite and "
+                      "positive, or (with ``input_referred``) "
+                      "``header.gain_db`` is non-finite.")
          .def("_normalize_polarity",
               [](sam_scan& s) { without_gil([&] { s.normalize_polarity(); }); },
               "Negate the samples in place when the header marks the signal "

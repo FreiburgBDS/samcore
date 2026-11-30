@@ -174,7 +174,8 @@ public:
     // Signal data in volts: data * header().volts_per_lsb(), multiplied by
     // polarity_sign() when fix_polarity and divided by gain_linear() when
     // input_referred (volts at the receiver input, before gain).  Throws
-    // std::invalid_argument when the header has no input_range_v.
+    // std::invalid_argument when the header's input_range_v is unset or not
+    // finite and positive (or gain_db is non-finite with input_referred).
     [[nodiscard]] array2d<float> volts(bool input_referred = false,
                                        bool fix_polarity = true) const;
 

@@ -193,7 +193,9 @@ void bind_header(nb::module_& m) {
                 "[-input_range_v, +input_range_v]), or None.")
         .def_prop_ro("volts_per_lsb", &sam_header::volts_per_lsb,
                      "Volts per int8 count, ``input_range_v / 127``, or None "
-                     "when ``input_range_v`` is None.  Derived, not stored.")
+                     "when ``input_range_v`` is None.  Derived, not stored; "
+                     "raises ValueError when ``input_range_v`` is not finite "
+                     "and positive.")
         .def_rw("gain_db", &sam_header::gain_db, nb::arg().none(),
                 "Receiver gain in dB, or None.")
         .def_rw("polarity_positive", &sam_header::polarity_positive,
@@ -243,17 +245,11 @@ void bind_header(nb::module_& m) {
                      "``tzero + (start + i) / samplerate * 1e3`` for "
                      "``i < end - start``.")
         .def("has_volts_calibration", &sam_header::has_volts_calibration,
-             "Whether ``input_range_v`` is set.")
-        .def("validate_calibration", &sam_header::validate_calibration,
-             "Check the set calibration fields.\n\n"
-                     "Raises ValueError when ``input_range_v`` is "
-                     "non-finite or not positive, or ``gain_db`` is "
-                     "non-finite.  "
-                     "Unset fields are not checked.  ``write_h5sam`` calls "
-                     "this before writing.")
+             "Whether ``input_range_v`` is set, finite and positive.")
         .def("gain_linear", &sam_header::gain_linear,
              "Linear receiver gain ``10**(gain_db / 20)``; 1.0 when "
-             "``gain_db`` is None.")
+             "``gain_db`` is None.  Raises ValueError when it is "
+             "non-finite.")
         .def("polarity_sign", &sam_header::polarity_sign,
              "-1 when the stored signal is inverted "
              "(``polarity_positive is False``), otherwise +1 (positive or "
@@ -263,13 +259,14 @@ void bind_header(nb::module_& m) {
              "Convert int8 counts to volts (``counts * volts_per_lsb``).\n\n"
                      "Pure amplitude scaling without polarity or gain "
                      "correction.  Raises ValueError when ``input_range_v`` "
-                     "is None.")
+                     "is None or not finite and positive.")
         .def("volts_to_counts", &sam_header::volts_to_counts,
              nb::arg("volts"),
              "Convert volts to int8 counts (``volts / volts_per_lsb``).\n\n"
                      "Useful to express a volt threshold as the fraction of "
                      "127 expected by ``align_zgate`` and ``xgate``.  Raises "
-                     "ValueError when ``input_range_v`` is None.")
+                     "ValueError when ``input_range_v`` is None or not "
+                     "finite and positive.")
         .def("copy", [](const sam_header& h) { return h; },
              "Return a copy of the header.")
         .def("__str__", [](const sam_header& h) { return header_json_str(h); },

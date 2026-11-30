@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include <samcore/sam_scan.hpp>
 #include <samcore/utils.hpp>
@@ -836,6 +837,12 @@ TEST(sam_scan, AlignManualPublic) {
 TEST(sam_scan, VoltsRequiresCalibration) {
     auto scan = make_scan(2, 3, 8);
     EXPECT_THROW((void)scan.volts(), std::invalid_argument);
+    scan.header().input_range_v = 0.0;
+    EXPECT_THROW((void)scan.volts(), std::invalid_argument);
+    scan.header().input_range_v = 0.5;
+    scan.header().gain_db = std::numeric_limits<double>::infinity();
+    EXPECT_NO_THROW((void)scan.volts());
+    EXPECT_THROW((void)scan.volts(true), std::invalid_argument);
 }
 
 TEST(sam_scan, VoltsScalingPolarityAndGain) {

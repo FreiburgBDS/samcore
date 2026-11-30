@@ -275,7 +275,7 @@ def align_zgate(self: SAMScan, threshold: float = 0.2, length: int = 2000,
     ``scanlen - length``) it is clamped so the kept window fits.
 
     If the scan already has start indices (e.g. from a previous alignment or
-    ZGT data), the new relative starts are accumulated on top of the existing
+    Z-Gated data), the new relative starts are accumulated on top of the existing
     ones.  ``scanlen`` becomes ``length`` and starts keep the absolute time
     axis (``time(index)``).
 

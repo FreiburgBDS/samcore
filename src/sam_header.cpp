@@ -18,11 +18,8 @@ bool is_finite(double v) noexcept {
     return (std::bit_cast<std::uint64_t>(v) & exp_mask) != exp_mask;
 }
 
-void check_positive(double v, const char* name) {
-    if (!is_finite(v) || !(v > 0.0)) {
-        throw std::invalid_argument(std::string(name) +
-                                    " must be finite and positive.");
-    }
+bool is_finite_positive(double v) noexcept {
+    return is_finite(v) && v > 0.0;
 }
 
 double require_volts_per_lsb(const std::optional<double>& v) {
@@ -67,18 +64,24 @@ std::vector<double> sam_header::time(std::int64_t start,
 
 std::optional<double> sam_header::volts_per_lsb() const {
     if (!input_range_v) return std::nullopt;
+    if (!is_finite_positive(*input_range_v)) {
+        throw std::invalid_argument(
+            "input_range_v must be finite and positive (got " +
+            std::to_string(*input_range_v) + ").");
+    }
     return *input_range_v / static_cast<double>(full_scale);
 }
 
-void sam_header::validate_calibration() const {
-    if (input_range_v) check_positive(*input_range_v, "input_range_v");
-    if (gain_db && !is_finite(*gain_db)) {
-        throw std::invalid_argument("gain_db must be finite.");
-    }
+bool sam_header::has_volts_calibration() const noexcept {
+    return input_range_v && is_finite_positive(*input_range_v);
 }
 
 double sam_header::gain_linear() const {
-    return gain_db ? std::pow(10.0, *gain_db / 20.0) : 1.0;
+    if (!gain_db) return 1.0;
+    if (!is_finite(*gain_db)) {
+        throw std::invalid_argument("gain_db must be finite.");
+    }
+    return std::pow(10.0, *gain_db / 20.0);
 }
 
 double sam_header::counts_to_volts(double counts) const {

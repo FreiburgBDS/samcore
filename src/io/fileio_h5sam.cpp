@@ -279,8 +279,6 @@ void write_h5sam(const std::filesystem::path& path,
                  const sam_labels& labels,
                  const std::optional<std::vector<std::int32_t>>& starts) {
     require_extension(path, {".h5sam"});
-    // Reject inconsistent calibration before truncating the target file.
-    header.validate_calibration();
     try {
         H5::H5File file(path.string(), H5F_ACC_TRUNC);
 

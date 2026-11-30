@@ -98,21 +98,20 @@ TEST(sam_header, VoltsPerLsbDerivedFromInputRange) {
     EXPECT_DOUBLE_EQ(*h.volts_per_lsb(), 0.5 / 127.0);
 }
 
-TEST(sam_header, ValidateCalibration) {
+TEST(sam_header, HelpersRequireFinitePositiveInputRange) {
     sam_header h(1, 1, 10, 1, 0, 1);
-    EXPECT_NO_THROW(h.validate_calibration()); // nothing set
+    for (double bad : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                       std::numeric_limits<double>::quiet_NaN()}) {
+        h.input_range_v = bad; // storing is allowed
+        EXPECT_FALSE(h.has_volts_calibration());
+        EXPECT_THROW((void)h.volts_per_lsb(), std::invalid_argument);
+        EXPECT_THROW((void)h.counts_to_volts(1.0), std::invalid_argument);
+        EXPECT_THROW((void)h.volts_to_counts(1.0), std::invalid_argument);
+    }
     h.input_range_v = 0.5;
-    h.gain_db = -6.0;
-    EXPECT_NO_THROW(h.validate_calibration());
-    h.input_range_v = 0.0;
-    EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
-    h.input_range_v = -1.0;
-    EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
-    h.input_range_v = std::numeric_limits<double>::infinity();
-    EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
-    h.input_range_v = 0.5;
+    EXPECT_TRUE(h.has_volts_calibration());
     h.gain_db = std::numeric_limits<double>::quiet_NaN();
-    EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
+    EXPECT_THROW((void)h.gain_linear(), std::invalid_argument);
 }
 
 TEST(sam_header, GainPolarityAndConversions) {
