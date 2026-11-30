@@ -255,6 +255,56 @@ void bind_header(nb::module_& m) {
                      "    Sample times in ns, "
                      "``tzero + (start + i) / samplerate * 1e3`` for "
                      "``i < end - start``.")
+        .def("set_adc_calibration", &sam_header::set_adc_calibration,
+             nb::arg("input_range_v"), nb::arg("adc_bits") = nb::none(),
+             "Set ``input_range_v``, ``adc_bits`` and the derived "
+             "``volts_per_lsb`` together.\n\n"
+                     "``input_range_v`` is the ADC full-scale amplitude: the "
+                     "stored int8 range [-127, 127] spans "
+                     "[-input_range_v, +input_range_v] volts, so "
+                     "``volts_per_lsb = input_range_v / 127``.  ``adc_bits`` "
+                     "is provenance only (data requantised to int8 keeps the "
+                     "same mapping).\n\n"
+                     "Parameters\n"
+                     "----------\n"
+                     "input_range_v : float\n"
+                     "    ADC full-scale amplitude in V; finite and positive.\n"
+                     "adc_bits : int, optional\n"
+                     "    ADC resolution in bits, in [1, 32].\n\n"
+                     "Raises\n"
+                     "------\n"
+                     "ValueError\n"
+                     "    For an invalid range or bit count.")
+        .def("has_volts_calibration", &sam_header::has_volts_calibration,
+             "Whether ``volts_per_lsb`` is set.")
+        .def("validate_calibration", &sam_header::validate_calibration,
+             "Check the set calibration fields.\n\n"
+                     "Raises ValueError when ``volts_per_lsb`` or "
+                     "``input_range_v`` is non-finite or not positive, "
+                     "``adc_bits`` is outside [1, 32], ``gain_db`` is "
+                     "non-finite, or ``volts_per_lsb`` differs from "
+                     "``input_range_v / 127`` by more than 1e-6 (relative).  "
+                     "Unset fields are not checked.  ``write_h5sam`` calls "
+                     "this before writing.")
+        .def("gain_linear", &sam_header::gain_linear,
+             "Linear receiver gain ``10**(gain_db / 20)``; 1.0 when "
+             "``gain_db`` is None.")
+        .def("polarity_sign", &sam_header::polarity_sign,
+             "-1 when the stored signal is inverted "
+             "(``polarity_positive is False``), otherwise +1 (positive or "
+             "unknown).")
+        .def("counts_to_volts", &sam_header::counts_to_volts,
+             nb::arg("counts"),
+             "Convert int8 counts to volts (``counts * volts_per_lsb``).\n\n"
+                     "Pure amplitude scaling without polarity or gain "
+                     "correction.  Raises ValueError when ``volts_per_lsb`` "
+                     "is None.")
+        .def("volts_to_counts", &sam_header::volts_to_counts,
+             nb::arg("volts"),
+             "Convert volts to int8 counts (``volts / volts_per_lsb``).\n\n"
+                     "Useful to express a volt threshold as the fraction of "
+                     "127 expected by ``align_zgate`` and ``xgate``.  Raises "
+                     "ValueError when ``volts_per_lsb`` is None.")
         .def("copy", [](const sam_header& h) { return h; },
              "Return a copy of the header.")
         .def("__str__", [](const sam_header& h) { return header_json_str(h); },

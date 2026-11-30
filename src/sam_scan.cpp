@@ -338,6 +338,28 @@ array2d<float> sam_scan::normalized_data() const {
     return out;
 }
 
+array2d<float> sam_scan::volts(bool input_referred, bool fix_polarity) const {
+    if (!header_.volts_per_lsb) {
+        throw std::invalid_argument(
+            "volts() requires header.volts_per_lsb to be set.");
+    }
+    double factor = *header_.volts_per_lsb;
+    if (fix_polarity) factor *= header_.polarity_sign();
+    if (input_referred) factor /= header_.gain_linear();
+    const float scale = static_cast<float>(factor);
+    ensure_loaded();
+    array2d<float> out(data_.rows(), data_.cols());
+#ifdef SAMCORE_HAS_OPENMP
+#pragma omp parallel for if (data_.rows() > 8)
+#endif
+    for (size_t i = 0; i < data_.rows(); ++i) {
+        for (size_t j = 0; j < data_.cols(); ++j) {
+            out[i][j] = static_cast<float>(data_[i][j]) * scale;
+        }
+    }
+    return out;
+}
+
 array2d<float> sam_scan::tof(std::int64_t start, std::int64_t end,
                              bool sub_sample) const {
     ensure_loaded();
@@ -686,6 +708,26 @@ void sam_scan::rotate(int degrees) {
 
     header_.nlines = static_cast<std::int64_t>(nc);
     header_.scanspline = static_cast<std::int64_t>(nl);
+}
+
+void sam_scan::normalize_polarity() {
+    if (header_.polarity_sign() > 0) return;
+    ensure_loaded();
+#ifdef SAMCORE_HAS_OPENMP
+#pragma omp parallel for if (data_.rows() > 8)
+#endif
+    for (size_t i = 0; i < data_.rows(); ++i) {
+        for (auto& v : data_[i]) {
+            v = (v == -128) ? std::int8_t{127} : static_cast<std::int8_t>(-v);
+        }
+    }
+    header_.polarity_positive = true;
+}
+
+sam_scan sam_scan::normalized_polarity() const {
+    sam_scan h = copy();
+    h.normalize_polarity();
+    return h;
 }
 
 sam_scan sam_scan::rotated(int degrees) const {

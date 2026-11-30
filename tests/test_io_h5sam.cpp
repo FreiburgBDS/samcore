@@ -419,3 +419,22 @@ TEST(io_h5sam, FormatVersionAttributes) {
     EXPECT_EQ(lazy.data(), data);
     std::filesystem::remove(out);
 }
+
+TEST(io_h5sam, WriteRejectsInconsistentCalibration) {
+    samcore::sam_header header(2, 2, 16, 50.0, 0, 1.0);
+    header.volts_per_lsb = 0.01;
+    header.input_range_v = 0.5; // 0.5 / 127 != 0.01
+    samcore::array2d<std::int8_t> data(4, 16);
+    auto scan = samcore::sam_scan::from_data(data, header);
+    const std::filesystem::path out = tmp_file("samcore_bad_calib.h5sam");
+    std::filesystem::remove(out);
+    EXPECT_THROW(scan.to_h5sam(out), std::invalid_argument);
+    // Validation runs before the target file is created/truncated.
+    EXPECT_FALSE(std::filesystem::exists(out));
+
+    scan.header().set_adc_calibration(0.5, 8);
+    scan.to_h5sam(out);
+    auto loaded = samcore::sam_scan::from_file(out);
+    EXPECT_EQ(loaded.header(), scan.header());
+    std::filesystem::remove(out);
+}

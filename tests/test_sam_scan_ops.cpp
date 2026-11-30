@@ -850,3 +850,74 @@ TEST(sam_scan, AlignManualPublic) {
     EXPECT_EQ(h.data()[0][0], 5); // valid rows keep their data
     EXPECT_THROW(h.align_manual({100, 0}, 50), std::invalid_argument);
 }
+
+TEST(sam_scan, VoltsRequiresCalibration) {
+    auto scan = make_scan(2, 3, 8);
+    EXPECT_THROW((void)scan.volts(), std::invalid_argument);
+}
+
+TEST(sam_scan, VoltsScalingPolarityAndGain) {
+    auto scan = make_scan(2, 3, 8);
+    scan.header().set_adc_calibration(1.27); // 0.01 V per count
+    const auto& d = scan.data();
+
+    auto v = scan.volts();
+    ASSERT_EQ(v.rows(), d.rows());
+    ASSERT_EQ(v.cols(), d.cols());
+    for (size_t i = 0; i < d.rows(); ++i) {
+        for (size_t j = 0; j < d.cols(); ++j) {
+            EXPECT_FLOAT_EQ(v[i][j], static_cast<float>(d[i][j]) * 0.01f);
+        }
+    }
+
+    scan.header().polarity_positive = false;
+    scan.header().gain_db = 20.0; // x10
+    auto fixed = scan.volts();
+    auto raw = scan.volts(false, false);
+    auto input = scan.volts(true, true);
+    for (size_t i = 0; i < d.rows(); ++i) {
+        for (size_t j = 0; j < d.cols(); ++j) {
+            EXPECT_FLOAT_EQ(fixed[i][j], -v[i][j]);
+            EXPECT_FLOAT_EQ(raw[i][j], v[i][j]);
+            EXPECT_NEAR(input[i][j], -v[i][j] / 10.0f, 1e-6f);
+        }
+    }
+}
+
+TEST(sam_scan, NormalizePolarity) {
+    auto scan = make_scan(1, 2, 4);
+    scan.data()[0][0] = -128;
+    scan.data()[0][1] = 127;
+    scan.data()[0][2] = 0;
+    scan.data()[0][3] = -5;
+    const auto before = scan.data();
+
+    // Unknown and positive polarity are left alone.
+    scan.normalize_polarity();
+    EXPECT_FALSE(scan.header().polarity_positive.has_value());
+    EXPECT_EQ(scan.data()[0][0], -128);
+    scan.header().polarity_positive = true;
+    scan.normalize_polarity();
+    EXPECT_EQ(scan.data()[0][0], -128);
+
+    scan.header().polarity_positive = false;
+    auto copy = scan.normalized_polarity();
+    EXPECT_FALSE(*scan.header().polarity_positive); // source untouched
+    EXPECT_EQ(scan.data()[0][0], -128);
+    ASSERT_TRUE(copy.header().polarity_positive.has_value());
+    EXPECT_TRUE(*copy.header().polarity_positive);
+    EXPECT_EQ(copy.data()[0][0], 127); // -128 saturates
+    EXPECT_EQ(copy.data()[0][1], -127);
+    EXPECT_EQ(copy.data()[0][2], 0);
+    EXPECT_EQ(copy.data()[0][3], 5);
+    for (size_t i = 1; i < before.rows(); ++i) {
+        for (size_t j = 0; j < before.cols(); ++j) {
+            EXPECT_EQ(copy.data()[i][j],
+                      static_cast<std::int8_t>(-before[i][j]));
+        }
+    }
+
+    scan.normalize_polarity();
+    EXPECT_EQ(scan.data()[0][3], 5);
+    EXPECT_TRUE(*scan.header().polarity_positive);
+}

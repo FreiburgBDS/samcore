@@ -225,6 +225,46 @@ def mirrored(self: SAMScan, orientation: str) -> SAMScan:
     return self._mirrored(orientation)  # type: ignore[attr-defined]
 
 
+def normalize_polarity(self: SAMScan, in_place: bool = True) -> SAMScan:
+    """Undo a stored signal inversion.
+
+    When ``header.polarity_positive is False`` every sample is negated
+    (``-128`` saturates to ``127``, as in the ``absmax`` image) and
+    ``polarity_positive`` becomes True.  Scans with positive or unknown
+    (None) polarity are left unchanged.
+
+    Parameters
+    ----------
+    in_place : bool, optional
+        If True, modify this scan and return ``self``.  Default True.
+
+    Returns
+    -------
+    SAMScan
+        The scan with positive polarity.  When ``in_place`` is True this is
+        ``self``.
+    """
+    if not in_place:
+        h = self.copy()
+        h._normalize_polarity()  # type: ignore[attr-defined]
+        return h
+    self._normalize_polarity()  # type: ignore[attr-defined]
+    return self
+
+
+def normalized_polarity(self: SAMScan) -> SAMScan:
+    """Return a copy with inverted polarity undone.
+
+    See :meth:`normalize_polarity`.
+
+    Returns
+    -------
+    SAMScan
+        A new scan with positive (or unchanged unknown) polarity.
+    """
+    return self._normalized_polarity()  # type: ignore[attr-defined]
+
+
 def align_zgate(self: SAMScan, threshold: float = 0.2, length: int = 2000,
                 in_place: bool = False) -> SAMScan:
     """Align scans by their threshold crossing.
@@ -627,6 +667,7 @@ def __array__(self: SAMScan, dtype: Any = None,
 # alone then releases everything at interpreter shutdown on every platform.
 _PATCHED = (
     compute_stft, downsample, downsampled, rotate, rotated, mirror, mirrored,
+    normalize_polarity, normalized_polarity,
     align_zgate, align_manual, align_xcorr, align_tof,
     tof, thickness, xgate, index_range_select, rectangle_select,
     time_range_select, num_scans, __iter__, __hash__, __array__,
@@ -640,6 +681,7 @@ for _fn in _PATCHED:
     _fn.__annotations__ = _fn.__annotations__
 
 del (_PATCHED, _fn, compute_stft, downsample, downsampled, rotate, rotated,
-     mirror, mirrored, align_zgate, align_manual, align_xcorr, align_tof, tof,
+     mirror, mirrored, normalize_polarity, normalized_polarity, align_zgate,
+     align_manual, align_xcorr, align_tof, tof,
      thickness, xgate, index_range_select, rectangle_select,
      time_range_select, num_scans, __iter__, __hash__, __array__, SAMScan)

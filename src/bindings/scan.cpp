@@ -411,6 +411,46 @@ void bind_scan(nb::module_& m) {
              "def normalized_data(self) -> numpy.typing.NDArray[numpy.float32]"),
             "Signal data normalized to the range [-1, 127/128] as float32 "
                     "(int8 samples divided by 128).")
+         .def("volts",
+              [](sam_scan& s, bool input_referred, bool fix_polarity) {
+                  return to_numpy(without_gil(
+                      [&] { return s.volts(input_referred, fix_polarity); }));
+              },
+              nb::kw_only(), nb::arg("input_referred") = false,
+              nb::arg("fix_polarity") = true,
+              nb::sig("def volts(self, *, input_referred: bool = False, "
+                      "fix_polarity: bool = True) -> "
+                      "numpy.typing.NDArray[numpy.float32]"),
+              "Signal data in volts as float32.\n\n"
+                      "Computes ``data * header.volts_per_lsb``.\n\n"
+                      "Parameters\n"
+                      "----------\n"
+                      "input_referred : bool, optional\n"
+                      "    Divide by the receiver gain "
+                      "(``header.gain_linear()``) to get volts at the "
+                      "receiver input.  Default False.\n"
+                      "fix_polarity : bool, optional\n"
+                      "    Multiply by ``header.polarity_sign()`` so inverted "
+                      "recordings come out with positive polarity.  Default "
+                      "True.\n\n"
+                      "Returns\n"
+                      "-------\n"
+                      "numpy.ndarray\n"
+                      "    float32 array of shape (nlines * cols, scanlen).\n\n"
+                      "Raises\n"
+                      "------\n"
+                      "ValueError\n"
+                      "    When ``header.volts_per_lsb`` is None.")
+         .def("_normalize_polarity",
+              [](sam_scan& s) { without_gil([&] { s.normalize_polarity(); }); },
+              "Negate the samples in place when the header marks the signal "
+              "as inverted (see ``normalize_polarity``).")
+         .def("_normalized_polarity",
+              [](sam_scan& s) {
+                  return without_gil([&] { return s.normalized_polarity(); });
+              },
+              "Return a copy with inverted polarity undone (see "
+              "``normalize_polarity``).")
          .def("set_labels",
               [](sam_scan& s, nb::handle labels,
                  std::vector<std::string> label_names) {

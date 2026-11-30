@@ -567,6 +567,55 @@ class TestSAMHeader:
         assert h.gain_db is None
         assert h == SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
 
+    def test_set_adc_calibration(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        assert not h.has_volts_calibration()
+        h.set_adc_calibration(0.5, adc_bits=12)
+        assert h.has_volts_calibration()
+        assert h.volts_per_lsb == pytest.approx(0.5 / 127)
+        assert h.input_range_v == 0.5
+        assert h.adc_bits == 12
+        h.validate_calibration()
+        with pytest.raises(ValueError):
+            h.set_adc_calibration(-1.0)
+        with pytest.raises(ValueError):
+            h.set_adc_calibration(0.5, adc_bits=0)
+
+    def test_validate_calibration(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0,
+                      volts_per_lsb=0.01, input_range_v=0.5)
+        with pytest.raises(ValueError, match="inconsistent"):
+            h.validate_calibration()
+        h.volts_per_lsb = 0.5 / 127
+        h.validate_calibration()
+        h.gain_db = float("nan")
+        with pytest.raises(ValueError):
+            h.validate_calibration()
+
+    def test_write_rejects_inconsistent_calibration(self, tmp_path):
+        hdr = SAMHeader(4, 10, 500, 625.0, 0, 1.0,
+                        volts_per_lsb=0.01, input_range_v=0.5)
+        data = np.zeros((40, 500), dtype=np.int8)
+        out = tmp_path / "bad.h5sam"
+        with pytest.raises(ValueError):
+            samcore.io.write_h5sam(str(out), data, hdr,
+                                   SAMLabels.create_unlabeled(40))
+        assert not out.exists()
+
+    def test_gain_polarity_conversions(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        assert h.gain_linear() == 1.0
+        assert h.polarity_sign() == 1
+        with pytest.raises(ValueError):
+            h.counts_to_volts(1.0)
+        h.gain_db = 20.0
+        h.polarity_positive = False
+        h.set_adc_calibration(1.27)
+        assert h.gain_linear() == pytest.approx(10.0)
+        assert h.polarity_sign() == -1
+        assert h.counts_to_volts(127) == pytest.approx(1.27)
+        assert h.volts_to_counts(0.635) == pytest.approx(63.5)
+
     def test_set_extra_types(self):
         h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
         h.set_extra("count", 3)
@@ -695,3 +744,53 @@ class TestLazyLoading:
             in_place=False)
         assert result is not handler
         assert isinstance(result.data, np.ndarray)
+
+
+class TestCalibratedScan:
+    @staticmethod
+    def _scan(**kw):
+        rng = np.random.default_rng(0)
+        data = rng.integers(-128, 128, size=(6, 32), dtype=np.int8)
+        data[0, 0] = -128
+        hdr = SAMHeader(3, 2, 32, 100.0, 0, 1.0, **kw)
+        return SAMScan.from_data(data, hdr), data
+
+    def test_volts_requires_calibration(self):
+        scan, _ = self._scan()
+        with pytest.raises(ValueError):
+            scan.volts()
+
+    def test_volts(self):
+        scan, data = self._scan(gain_db=20.0, polarity_positive=False)
+        scan.header.set_adc_calibration(1.27)
+        v = scan.volts()
+        assert v.dtype == np.float32
+        assert v.shape == data.shape
+        np.testing.assert_allclose(v, -data.astype(np.float32) * 0.01,
+                                   rtol=1e-6)
+        np.testing.assert_allclose(scan.volts(fix_polarity=False),
+                                   data.astype(np.float32) * 0.01, rtol=1e-6)
+        np.testing.assert_allclose(scan.volts(input_referred=True),
+                                   -data.astype(np.float32) * 0.001,
+                                   rtol=1e-5)
+
+    def test_normalize_polarity(self):
+        scan, data = self._scan(polarity_positive=False)
+        flipped = scan.normalized_polarity()
+        assert scan.header.polarity_positive is False
+        np.testing.assert_array_equal(scan.data, data)
+        expected = np.where(data == -128, 127, -data.astype(np.int16))
+        np.testing.assert_array_equal(flipped.data, expected.astype(np.int8))
+        assert flipped.header.polarity_positive is True
+
+        copy = scan.normalize_polarity(in_place=False)
+        np.testing.assert_array_equal(copy.data, flipped.data)
+        assert scan.normalize_polarity() is scan
+        np.testing.assert_array_equal(scan.data, flipped.data)
+        assert scan.header.polarity_positive is True
+
+    def test_normalize_polarity_unknown_is_noop(self):
+        scan, data = self._scan()
+        scan.normalize_polarity()
+        np.testing.assert_array_equal(scan.data, data)
+        assert scan.header.polarity_positive is None

@@ -1,10 +1,45 @@
 #include <samcore/sam_header.hpp>
 
+#include <samcore/constants.hpp>
+
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <stdexcept>
 
 namespace samcore {
+
+namespace {
+
+// Finiteness test that survives -ffast-math (which lets the compiler fold
+// std::isfinite to true): inspect the IEEE-754 exponent bits directly.
+bool is_finite(double v) noexcept {
+    constexpr std::uint64_t exp_mask = 0x7ff0000000000000ULL;
+    return (std::bit_cast<std::uint64_t>(v) & exp_mask) != exp_mask;
+}
+
+void check_positive(double v, const char* name) {
+    if (!is_finite(v) || !(v > 0.0)) {
+        throw std::invalid_argument(std::string(name) +
+                                    " must be finite and positive.");
+    }
+}
+
+void check_adc_bits(std::int64_t bits) {
+    if (bits < 1 || bits > 32) {
+        throw std::invalid_argument("adc_bits must be in [1, 32].");
+    }
+}
+
+double require_volts_per_lsb(const std::optional<double>& v) {
+    if (!v) {
+        throw std::invalid_argument(
+            "Header has no volts_per_lsb calibration.");
+    }
+    return *v;
+}
+
+} // namespace
 
 sam_header::sam_header(std::int64_t scanspline, std::int64_t nlines,
                        std::int64_t scanlen, double samplerate,
@@ -34,6 +69,47 @@ std::vector<double> sam_header::time(std::int64_t start,
             tzero + static_cast<double>(start + i) * spacing;
     }
     return out;
+}
+
+void sam_header::set_adc_calibration(double range_v,
+                                     std::optional<std::int64_t> bits) {
+    check_positive(range_v, "input_range_v");
+    if (bits) check_adc_bits(*bits);
+    input_range_v = range_v;
+    adc_bits = bits;
+    volts_per_lsb = range_v / static_cast<double>(full_scale);
+}
+
+void sam_header::validate_calibration() const {
+    if (volts_per_lsb) check_positive(*volts_per_lsb, "volts_per_lsb");
+    if (input_range_v) check_positive(*input_range_v, "input_range_v");
+    if (adc_bits) check_adc_bits(*adc_bits);
+    if (gain_db && !is_finite(*gain_db)) {
+        throw std::invalid_argument("gain_db must be finite.");
+    }
+    if (volts_per_lsb && input_range_v) {
+        const double expected =
+            *input_range_v / static_cast<double>(full_scale);
+        if (std::abs(*volts_per_lsb - expected) > 1e-6 * expected) {
+            throw std::invalid_argument(
+                "volts_per_lsb (" + std::to_string(*volts_per_lsb) +
+                ") is inconsistent with input_range_v / " +
+                std::to_string(full_scale) + " (" + std::to_string(expected) +
+                "); use set_adc_calibration().");
+        }
+    }
+}
+
+double sam_header::gain_linear() const {
+    return gain_db ? std::pow(10.0, *gain_db / 20.0) : 1.0;
+}
+
+double sam_header::counts_to_volts(double counts) const {
+    return counts * require_volts_per_lsb(volts_per_lsb);
+}
+
+double sam_header::volts_to_counts(double volts) const {
+    return volts / require_volts_per_lsb(volts_per_lsb);
 }
 
 bool sam_header::operator==(const sam_header& o) const {
