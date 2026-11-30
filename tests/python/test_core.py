@@ -452,18 +452,20 @@ class TestSAMHeader:
 
     def test_optional_fields_default_none(self):
         h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
-        for name in ("volts_per_lsb", "input_range_v", "adc_bits", "gain_db",
-                     "polarity_positive"):
+        for name in ("input_range_v", "gain_db", "polarity_positive"):
             assert getattr(h, name) is None
             assert name not in h.to_json()
+        assert h.volts_per_lsb is None
 
     def test_optional_fields_roundtrip(self, tmp_path):
         hdr = SAMHeader(4, 10, 500, 625.0, 0, 400.0, mode="through",
-                        volts_per_lsb=0.5 / 127, input_range_v=0.5,
-                        adc_bits=8, gain_db=15.0, polarity_positive=False)
+                        input_range_v=0.5, gain_db=15.0,
+                        polarity_positive=False)
         js = hdr.to_json()
+        assert js["input_range_v"] == 0.5
         assert js["gain_db"] == 15.0
         assert js["polarity_positive"] is False
+        assert "volts_per_lsb" not in js  # derived, not stored
         data = np.zeros((40, 500), dtype=np.int8)
         out = str(tmp_path / "calib.h5sam")
         samcore.io.write_h5sam(out, data, hdr,
@@ -471,7 +473,6 @@ class TestSAMHeader:
         _, hdr2, _, _ = samcore.io.read_h5sam(out)
         assert hdr2 == hdr
         assert hdr2.volts_per_lsb == pytest.approx(0.5 / 127)
-        assert hdr2.adc_bits == 8
         assert hdr2.polarity_positive is False
         assert hdr2.extra == {}
 
@@ -484,34 +485,28 @@ class TestSAMHeader:
         assert h.gain_db is None
         assert h == SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
 
-    def test_set_adc_calibration(self):
+    def test_volts_per_lsb_derived(self):
         h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
         assert not h.has_volts_calibration()
-        h.set_adc_calibration(0.5, adc_bits=12)
+        h.input_range_v = 0.5
         assert h.has_volts_calibration()
         assert h.volts_per_lsb == pytest.approx(0.5 / 127)
-        assert h.input_range_v == 0.5
-        assert h.adc_bits == 12
-        h.validate_calibration()
-        with pytest.raises(ValueError):
-            h.set_adc_calibration(-1.0)
-        with pytest.raises(ValueError):
-            h.set_adc_calibration(0.5, adc_bits=0)
+        with pytest.raises(AttributeError):
+            h.volts_per_lsb = 0.01  # read-only
 
     def test_validate_calibration(self):
-        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0,
-                      volts_per_lsb=0.01, input_range_v=0.5)
-        with pytest.raises(ValueError, match="inconsistent"):
-            h.validate_calibration()
-        h.volts_per_lsb = 0.5 / 127
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0, input_range_v=0.5)
         h.validate_calibration()
+        h.input_range_v = -0.5
+        with pytest.raises(ValueError):
+            h.validate_calibration()
+        h.input_range_v = 0.5
         h.gain_db = float("nan")
         with pytest.raises(ValueError):
             h.validate_calibration()
 
-    def test_write_rejects_inconsistent_calibration(self, tmp_path):
-        hdr = SAMHeader(4, 10, 500, 625.0, 0, 1.0,
-                        volts_per_lsb=0.01, input_range_v=0.5)
+    def test_write_rejects_invalid_calibration(self, tmp_path):
+        hdr = SAMHeader(4, 10, 500, 625.0, 0, 1.0, input_range_v=0.0)
         data = np.zeros((40, 500), dtype=np.int8)
         out = tmp_path / "bad.h5sam"
         with pytest.raises(ValueError):
@@ -527,7 +522,7 @@ class TestSAMHeader:
             h.counts_to_volts(1.0)
         h.gain_db = 20.0
         h.polarity_positive = False
-        h.set_adc_calibration(1.27)
+        h.input_range_v = 1.27
         assert h.gain_linear() == pytest.approx(10.0)
         assert h.polarity_sign() == -1
         assert h.counts_to_volts(127) == pytest.approx(1.27)
@@ -679,7 +674,7 @@ class TestCalibratedScan:
 
     def test_volts(self):
         scan, data = self._scan(gain_db=20.0, polarity_positive=False)
-        scan.header.set_adc_calibration(1.27)
+        scan.header.input_range_v = 1.27
         v = scan.volts()
         assert v.dtype == np.float32
         assert v.shape == data.shape

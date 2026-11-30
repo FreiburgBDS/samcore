@@ -171,10 +171,10 @@ public:
     // Data in [-1, 127/128] as float32.
     [[nodiscard]] array2d<float> normalized_data() const;
 
-    // Signal data in volts: data * volts_per_lsb, multiplied by
+    // Signal data in volts: data * header().volts_per_lsb(), multiplied by
     // polarity_sign() when fix_polarity and divided by gain_linear() when
     // input_referred (volts at the receiver input, before gain).  Throws
-    // std::invalid_argument when the header has no volts_per_lsb.
+    // std::invalid_argument when the header has no input_range_v.
     [[nodiscard]] array2d<float> volts(bool input_referred = false,
                                        bool fix_polarity = true) const;
 

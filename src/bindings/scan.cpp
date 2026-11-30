@@ -422,7 +422,8 @@ void bind_scan(nb::module_& m) {
                       "fix_polarity: bool = True) -> "
                       "numpy.typing.NDArray[numpy.float32]"),
               "Signal data in volts as float32.\n\n"
-                      "Computes ``data * header.volts_per_lsb``.\n\n"
+                      "Computes ``data * header.volts_per_lsb`` "
+                      "(``input_range_v / 127``).\n\n"
                       "Parameters\n"
                       "----------\n"
                       "input_referred : bool, optional\n"
@@ -440,7 +441,7 @@ void bind_scan(nb::module_& m) {
                       "Raises\n"
                       "------\n"
                       "ValueError\n"
-                      "    When ``header.volts_per_lsb`` is None.")
+                      "    When ``header.input_range_v`` is None.")
          .def("_normalize_polarity",
               [](sam_scan& s) { without_gil([&] { s.normalize_polarity(); }); },
               "Negate the samples in place when the header marks the signal "

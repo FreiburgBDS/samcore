@@ -133,9 +133,7 @@ samcore::array2d<std::int8_t> small_data() {
 
 TEST(io_h5sam, OptionalCalibrationFieldsRoundTrip) {
     samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
-    header.volts_per_lsb = 0.5 / 127.0;
     header.input_range_v = 0.5;
-    header.adc_bits = 8;
     header.gain_db = 15.0;
     header.polarity_positive = false;
     auto scan = samcore::sam_scan::from_data(small_data(), header);
@@ -143,10 +141,9 @@ TEST(io_h5sam, OptionalCalibrationFieldsRoundTrip) {
     scan.to_h5sam(out);
     auto loaded = samcore::sam_scan::from_file(out);
     const auto& h = loaded.header();
-    ASSERT_TRUE(h.volts_per_lsb.has_value());
-    EXPECT_DOUBLE_EQ(*h.volts_per_lsb, 0.5 / 127.0);
     EXPECT_EQ(h.input_range_v, std::optional<double>(0.5));
-    EXPECT_EQ(h.adc_bits, std::optional<std::int64_t>(8));
+    ASSERT_TRUE(h.volts_per_lsb().has_value());
+    EXPECT_DOUBLE_EQ(*h.volts_per_lsb(), 0.5 / 127.0);
     EXPECT_EQ(h.gain_db, std::optional<double>(15.0));
     EXPECT_EQ(h.polarity_positive, std::optional<bool>(false));
     EXPECT_TRUE(h.extra.empty());
@@ -162,14 +159,12 @@ TEST(io_h5sam, OptionalFieldsAbsentStayUnset) {
     {
         H5::H5File f(out.string(), H5F_ACC_RDONLY);
         H5::Group g = f.openGroup("header");
-        EXPECT_FALSE(g.attrExists("volts_per_lsb"));
+        EXPECT_FALSE(g.attrExists("input_range_v"));
         EXPECT_FALSE(g.attrExists("gain_db"));
         EXPECT_FALSE(g.attrExists("polarity_positive"));
     }
     auto loaded = samcore::sam_scan::from_file(out);
-    EXPECT_FALSE(loaded.header().volts_per_lsb.has_value());
     EXPECT_FALSE(loaded.header().input_range_v.has_value());
-    EXPECT_FALSE(loaded.header().adc_bits.has_value());
     EXPECT_FALSE(loaded.header().gain_db.has_value());
     EXPECT_FALSE(loaded.header().polarity_positive.has_value());
     std::filesystem::remove(out);
@@ -180,15 +175,16 @@ TEST(io_h5sam, OptionalFieldFromExtraIsPromotedAndWrongTypeKept) {
     // plain extras; numeric values are promoted, mistyped ones stay in extra.
     samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
     header.extra["gain_db"] = 6.5;
-    header.extra["adc_bits"] = std::string("eight");
+    header.extra["input_range_v"] = std::string("half a volt");
     auto scan = samcore::sam_scan::from_data(small_data(), header);
     const std::filesystem::path out = tmp_file("samcore_calib_promote.h5sam");
     scan.to_h5sam(out);
     auto loaded = samcore::sam_scan::from_file(out);
     EXPECT_EQ(loaded.header().gain_db, std::optional<double>(6.5));
     EXPECT_EQ(loaded.header().extra.count("gain_db"), 0u);
-    EXPECT_FALSE(loaded.header().adc_bits.has_value());
-    EXPECT_EQ(std::get<std::string>(loaded.header().extra.at("adc_bits")), "eight");
+    EXPECT_FALSE(loaded.header().input_range_v.has_value());
+    EXPECT_EQ(std::get<std::string>(loaded.header().extra.at("input_range_v")),
+              "half a volt");
     std::filesystem::remove(out);
 }
 
@@ -397,10 +393,9 @@ TEST(io_h5sam, FormatVersionAttributes) {
     std::filesystem::remove(out);
 }
 
-TEST(io_h5sam, WriteRejectsInconsistentCalibration) {
+TEST(io_h5sam, WriteRejectsInvalidCalibration) {
     samcore::sam_header header(2, 2, 16, 50.0, 0, 1.0);
-    header.volts_per_lsb = 0.01;
-    header.input_range_v = 0.5; // 0.5 / 127 != 0.01
+    header.input_range_v = -0.5;
     samcore::array2d<std::int8_t> data(4, 16);
     auto scan = samcore::sam_scan::from_data(data, header);
     const std::filesystem::path out = tmp_file("samcore_bad_calib.h5sam");
@@ -409,9 +404,28 @@ TEST(io_h5sam, WriteRejectsInconsistentCalibration) {
     // Validation runs before the target file is created/truncated.
     EXPECT_FALSE(std::filesystem::exists(out));
 
-    scan.header().set_adc_calibration(0.5, 8);
+    scan.header().input_range_v = 0.5;
     scan.to_h5sam(out);
     auto loaded = samcore::sam_scan::from_file(out);
     EXPECT_EQ(loaded.header(), scan.header());
+    std::filesystem::remove(out);
+}
+
+TEST(io_h5sam, LegacyVoltsPerLsbAndAdcBitsKeptAsExtra) {
+    // Files converted while volts_per_lsb / adc_bits were typed fields still
+    // carry them as attributes; they now load as plain extras.
+    samcore::sam_header header(2, 2, 16, 50.0, 0, 1.0);
+    header.input_range_v = 0.5;
+    header.extra["volts_per_lsb"] = 0.5 / 127.0;
+    header.extra["adc_bits"] = std::int64_t{8};
+    samcore::array2d<std::int8_t> data(4, 16);
+    auto scan = samcore::sam_scan::from_data(data, header);
+    const std::filesystem::path out = tmp_file("samcore_legacy_calib.h5sam");
+    scan.to_h5sam(out);
+    auto loaded = samcore::sam_scan::from_file(out);
+    const auto& h = loaded.header();
+    EXPECT_EQ(std::get<std::int64_t>(h.extra.at("adc_bits")), 8);
+    EXPECT_DOUBLE_EQ(std::get<double>(h.extra.at("volts_per_lsb")), 0.5 / 127.0);
+    EXPECT_DOUBLE_EQ(*h.volts_per_lsb(), 0.5 / 127.0);
     std::filesystem::remove(out);
 }

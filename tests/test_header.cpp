@@ -20,9 +20,8 @@ TEST(sam_header, ConstructorAndDefaults) {
     EXPECT_TRUE(h.quality);
     EXPECT_EQ(h.downsample_factor, 1);
     EXPECT_TRUE(h.extra.empty());
-    EXPECT_FALSE(h.volts_per_lsb.has_value());
     EXPECT_FALSE(h.input_range_v.has_value());
-    EXPECT_FALSE(h.adc_bits.has_value());
+    EXPECT_FALSE(h.volts_per_lsb().has_value());
     EXPECT_FALSE(h.gain_db.has_value());
     EXPECT_FALSE(h.polarity_positive.has_value());
 }
@@ -90,48 +89,28 @@ TEST(sam_header, OptionalFieldsInEqualityAndHash) {
     EXPECT_NE(a.hash(), b.hash());
 }
 
-TEST(sam_header, SetAdcCalibrationDerivesVoltsPerLsb) {
+TEST(sam_header, VoltsPerLsbDerivedFromInputRange) {
     sam_header h(1, 1, 10, 1, 0, 1);
-    h.set_adc_calibration(0.5, 12);
-    ASSERT_TRUE(h.has_volts_calibration());
-    EXPECT_DOUBLE_EQ(*h.volts_per_lsb, 0.5 / 127.0);
-    EXPECT_DOUBLE_EQ(*h.input_range_v, 0.5);
-    EXPECT_EQ(*h.adc_bits, 12);
-    EXPECT_NO_THROW(h.validate_calibration());
-    // adc_bits is optional and cleared when omitted.
-    h.set_adc_calibration(1.0);
-    EXPECT_FALSE(h.adc_bits.has_value());
-}
-
-TEST(sam_header, SetAdcCalibrationRejectsInvalid) {
-    sam_header h(1, 1, 10, 1, 0, 1);
-    EXPECT_THROW(h.set_adc_calibration(0.0), std::invalid_argument);
-    EXPECT_THROW(h.set_adc_calibration(-1.0), std::invalid_argument);
-    EXPECT_THROW(h.set_adc_calibration(
-                     std::numeric_limits<double>::infinity()),
-                 std::invalid_argument);
-    EXPECT_THROW(h.set_adc_calibration(0.5, 0), std::invalid_argument);
-    EXPECT_THROW(h.set_adc_calibration(0.5, 33), std::invalid_argument);
-    // A failed call leaves the header untouched.
     EXPECT_FALSE(h.has_volts_calibration());
-    EXPECT_FALSE(h.input_range_v.has_value());
+    EXPECT_FALSE(h.volts_per_lsb().has_value());
+    h.input_range_v = 0.5;
+    ASSERT_TRUE(h.has_volts_calibration());
+    EXPECT_DOUBLE_EQ(*h.volts_per_lsb(), 0.5 / 127.0);
 }
 
 TEST(sam_header, ValidateCalibration) {
     sam_header h(1, 1, 10, 1, 0, 1);
     EXPECT_NO_THROW(h.validate_calibration()); // nothing set
-    h.volts_per_lsb = 0.01;
-    EXPECT_NO_THROW(h.validate_calibration()); // no range to compare
-    h.input_range_v = 0.5;                     // 0.5 / 127 != 0.01
-    EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
-    h.volts_per_lsb = 0.5 / 127.0;
+    h.input_range_v = 0.5;
+    h.gain_db = -6.0;
     EXPECT_NO_THROW(h.validate_calibration());
-    h.volts_per_lsb = -1.0;
+    h.input_range_v = 0.0;
     EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
-    h.volts_per_lsb.reset();
-    h.adc_bits = 64;
+    h.input_range_v = -1.0;
     EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
-    h.adc_bits = 8;
+    h.input_range_v = std::numeric_limits<double>::infinity();
+    EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
+    h.input_range_v = 0.5;
     h.gain_db = std::numeric_limits<double>::quiet_NaN();
     EXPECT_THROW(h.validate_calibration(), std::invalid_argument);
 }
@@ -153,7 +132,7 @@ TEST(sam_header, GainPolarityAndConversions) {
     h.polarity_positive = false;
     EXPECT_EQ(h.polarity_sign(), -1);
 
-    h.set_adc_calibration(1.27);
+    h.input_range_v = 1.27;
     EXPECT_DOUBLE_EQ(h.counts_to_volts(127.0), 1.27);
     EXPECT_NEAR(h.counts_to_volts(-10.0), -0.1, 1e-12);
     EXPECT_NEAR(h.volts_to_counts(0.635), 63.5, 1e-9);

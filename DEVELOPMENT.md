@@ -200,18 +200,17 @@ The two formats are the core of the package:
   | `downsample_factor` | decimation factor already applied | — |
   | `interpolated`, `quality` | acquisition flags | — |
   | `mode`, `transducer_in`, `transducer_through`, `cellid` | acquisition strings | — |
-  | `volts_per_lsb` | volts per int8 count of `data` (`data * volts_per_lsb` = V); `input_range_v / 127` | V |
-  | `input_range_v` | ADC full-scale amplitude: int8 `[-127, 127]` spans `[-input_range_v, +input_range_v]` | V |
-  | `adc_bits` | ADC resolution (provenance only; data requantised to int8 keeps the mapping above) | bits |
+  | `input_range_v` | ADC full-scale amplitude: int8 `[-127, 127]` spans `[-input_range_v, +input_range_v]` (`-128` is one step beyond) | V |
   | `gain_db` | receiver gain | dB |
   | `polarity_positive` | signal polarity; `false` means the stored signal is inverted | — |
 
   On read, an optional attribute of an unexpected type is kept in `extra`
-  instead of being coerced.  Converters should set the ADC fields with
-  `set_adc_calibration(input_range_v, adc_bits)`; writing rejects
-  non-finite or non-positive values, `adc_bits` outside `[1, 32]` and a
-  `volts_per_lsb` inconsistent with `input_range_v` (`validate_calibration()`).
-  `SAMScan.volts()` and `normalize_polarity()` apply the calibration.
+  instead of being coerced.  Samples are always one signed byte, so `input_range_v`
+  alone fixes the amplitude scale: `SAMHeader.volts_per_lsb` is derived as
+  `input_range_v / 127` and is not stored (ADC bit depth is not stored
+  either).  Writing rejects a non-finite or non-positive `input_range_v` and
+  a non-finite `gain_db` (`validate_calibration()`).  `SAMScan.volts()` and
+  `normalize_polarity()` apply the calibration.
 
   Arbitrary extra attributes are preserved on round-trip.  Spectral APIs
   return frequency bins in **Hz** and STFT/spectrogram time bins in

@@ -40,28 +40,22 @@ public:
 
     // ADC calibration helpers.
     //
-    // Convention: `input_range_v` is the ADC full-scale amplitude, i.e. the
-    // stored int8 range [-full_scale, full_scale] spans
-    // [-input_range_v, +input_range_v] volts, so
-    // volts_per_lsb == input_range_v / full_scale.  When the instrument
-    // digitised with more than 8 bits and the data was requantised to int8,
-    // this still holds; `adc_bits` is provenance only.
+    // Samples are stored as one signed byte, so the stored codes are always
+    // 8-bit and `input_range_v` alone fixes the amplitude scale: the int8
+    // range [-full_scale, full_scale] spans [-input_range_v, +input_range_v]
+    // volts (-128 is one step beyond the nominal range).
 
-    // Set input_range_v, adc_bits and the derived volts_per_lsb in one go.
-    // Throws std::invalid_argument for a non-finite or non-positive range
-    // or adc_bits outside [1, 32].
-    void set_adc_calibration(double input_range_v,
-                             std::optional<std::int64_t> adc_bits = std::nullopt);
+    // Volts per int8 count, input_range_v / full_scale; nullopt when
+    // input_range_v is unset.
+    [[nodiscard]] std::optional<double> volts_per_lsb() const;
 
     [[nodiscard]] bool has_volts_calibration() const noexcept {
-        return volts_per_lsb.has_value();
+        return input_range_v.has_value();
     }
 
     // Throws std::invalid_argument when a set calibration field is invalid:
-    // volts_per_lsb / input_range_v non-finite or <= 0, adc_bits outside
-    // [1, 32], gain_db non-finite, or volts_per_lsb and
-    // input_range_v / full_scale disagreeing by more than 1e-6 (relative).
-    // Unset fields are not checked.  Called by write_h5sam().
+    // input_range_v non-finite or <= 0, or gain_db non-finite.  Unset fields
+    // are not checked.  Called by write_h5sam().
     void validate_calibration() const;
 
     // Linear receiver gain 10^(gain_db / 20); 1.0 when gain_db is unset.
@@ -76,7 +70,7 @@ public:
     // Pure amplitude scaling between int8 counts and volts (no polarity or
     // gain correction), e.g. to express a volt threshold as the
     // full_scale fraction expected by align_zgate() / xgate().  Throws
-    // std::invalid_argument when volts_per_lsb is unset.
+    // std::invalid_argument when input_range_v is unset.
     [[nodiscard]] double counts_to_volts(double counts) const;
     [[nodiscard]] double volts_to_counts(double volts) const;
 
@@ -103,9 +97,7 @@ public:
     // Optional acquisition calibration.  Unset (nullopt)
     // means unknown; unset fields are omitted from the file and from
     // to_json().  Set them at conversion time from the instrument export.
-    std::optional<double> volts_per_lsb;     // V per int8 count of `data`
-    std::optional<double> input_range_v;     // ADC input range as reported, V
-    std::optional<std::int64_t> adc_bits;    // ADC resolution, bits
+    std::optional<double> input_range_v;     // ADC full-scale amplitude, V
     std::optional<double> gain_db;           // receiver gain, dB
     std::optional<bool> polarity_positive;   // false: signal stored inverted
 

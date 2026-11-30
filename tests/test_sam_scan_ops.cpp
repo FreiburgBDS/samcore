@@ -840,7 +840,7 @@ TEST(sam_scan, VoltsRequiresCalibration) {
 
 TEST(sam_scan, VoltsScalingPolarityAndGain) {
     auto scan = make_scan(2, 3, 8);
-    scan.header().set_adc_calibration(1.27); // 0.01 V per count
+    scan.header().input_range_v = 1.27; // 0.01 V per count
     const auto& d = scan.data();
 
     auto v = scan.volts();

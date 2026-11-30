@@ -339,11 +339,12 @@ array2d<float> sam_scan::normalized_data() const {
 }
 
 array2d<float> sam_scan::volts(bool input_referred, bool fix_polarity) const {
-    if (!header_.volts_per_lsb) {
+    const auto vpl = header_.volts_per_lsb();
+    if (!vpl) {
         throw std::invalid_argument(
-            "volts() requires header.volts_per_lsb to be set.");
+            "volts() requires header.input_range_v to be set.");
     }
-    double factor = *header_.volts_per_lsb;
+    double factor = *vpl;
     if (fix_polarity) factor *= header_.polarity_sign();
     if (input_referred) factor /= header_.gain_linear();
     const float scale = static_cast<float>(factor);

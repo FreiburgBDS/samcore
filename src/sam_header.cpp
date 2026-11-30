@@ -25,16 +25,10 @@ void check_positive(double v, const char* name) {
     }
 }
 
-void check_adc_bits(std::int64_t bits) {
-    if (bits < 1 || bits > 32) {
-        throw std::invalid_argument("adc_bits must be in [1, 32].");
-    }
-}
-
 double require_volts_per_lsb(const std::optional<double>& v) {
     if (!v) {
         throw std::invalid_argument(
-            "Header has no volts_per_lsb calibration.");
+            "Header has no input_range_v calibration.");
     }
     return *v;
 }
@@ -71,32 +65,15 @@ std::vector<double> sam_header::time(std::int64_t start,
     return out;
 }
 
-void sam_header::set_adc_calibration(double range_v,
-                                     std::optional<std::int64_t> bits) {
-    check_positive(range_v, "input_range_v");
-    if (bits) check_adc_bits(*bits);
-    input_range_v = range_v;
-    adc_bits = bits;
-    volts_per_lsb = range_v / static_cast<double>(full_scale);
+std::optional<double> sam_header::volts_per_lsb() const {
+    if (!input_range_v) return std::nullopt;
+    return *input_range_v / static_cast<double>(full_scale);
 }
 
 void sam_header::validate_calibration() const {
-    if (volts_per_lsb) check_positive(*volts_per_lsb, "volts_per_lsb");
     if (input_range_v) check_positive(*input_range_v, "input_range_v");
-    if (adc_bits) check_adc_bits(*adc_bits);
     if (gain_db && !is_finite(*gain_db)) {
         throw std::invalid_argument("gain_db must be finite.");
-    }
-    if (volts_per_lsb && input_range_v) {
-        const double expected =
-            *input_range_v / static_cast<double>(full_scale);
-        if (std::abs(*volts_per_lsb - expected) > 1e-6 * expected) {
-            throw std::invalid_argument(
-                "volts_per_lsb (" + std::to_string(*volts_per_lsb) +
-                ") is inconsistent with input_range_v / " +
-                std::to_string(full_scale) + " (" + std::to_string(expected) +
-                "); use set_adc_calibration().");
-        }
     }
 }
 
@@ -105,11 +82,11 @@ double sam_header::gain_linear() const {
 }
 
 double sam_header::counts_to_volts(double counts) const {
-    return counts * require_volts_per_lsb(volts_per_lsb);
+    return counts * require_volts_per_lsb(volts_per_lsb());
 }
 
 double sam_header::volts_to_counts(double volts) const {
-    return volts / require_volts_per_lsb(volts_per_lsb);
+    return volts / require_volts_per_lsb(volts_per_lsb());
 }
 
 bool sam_header::operator==(const sam_header& o) const {
@@ -121,9 +98,7 @@ bool sam_header::operator==(const sam_header& o) const {
            transducer_in == o.transducer_in &&
            transducer_through == o.transducer_through &&
            cellid == o.cellid && downsample_factor == o.downsample_factor &&
-           volts_per_lsb == o.volts_per_lsb &&
-           input_range_v == o.input_range_v && adc_bits == o.adc_bits &&
-           gain_db == o.gain_db && polarity_positive == o.polarity_positive &&
+           input_range_v == o.input_range_v && gain_db == o.gain_db && polarity_positive == o.polarity_positive &&
            extra == o.extra;
 }
 
@@ -144,9 +119,7 @@ size_t sam_header::hash() const {
     mix(std::hash<std::string>{}(cellid));
     mix(std::hash<std::int64_t>{}(downsample_factor));
     // std::hash<std::optional<T>> hashes nullopt distinctly from values.
-    mix(std::hash<std::optional<double>>{}(volts_per_lsb));
     mix(std::hash<std::optional<double>>{}(input_range_v));
-    mix(std::hash<std::optional<std::int64_t>>{}(adc_bits));
     mix(std::hash<std::optional<double>>{}(gain_db));
     mix(std::hash<std::optional<bool>>{}(polarity_positive));
     for (const auto& [key, value] : extra) {

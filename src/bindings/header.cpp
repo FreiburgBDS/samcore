@@ -23,9 +23,7 @@ nb::object header_to_dict(const sam_header& h) {
     d["cellid"] = h.cellid;
     d["downsample_factor"] = h.downsample_factor;
     // Optional fields appear only when set, mirroring the file layout.
-    if (h.volts_per_lsb) d["volts_per_lsb"] = *h.volts_per_lsb;
     if (h.input_range_v) d["input_range_v"] = *h.input_range_v;
-    if (h.adc_bits) d["adc_bits"] = *h.adc_bits;
     if (h.gain_db) d["gain_db"] = *h.gain_db;
     if (h.polarity_positive) d["polarity_positive"] = *h.polarity_positive;
     for (const auto& [k, v] : h.extra) {
@@ -87,15 +85,10 @@ void bind_header(nb::module_& m) {
                                    "downsample_factor : int\n"
                                    "    Factor by which the acquisition was "
                                    "downsampled.\n"
-                                   "volts_per_lsb : float or None\n"
-                                   "    Volts per int8 count of the stored "
-                                   "signals; multiply ``data`` by it to get "
-                                   "volts.\n"
                                    "input_range_v : float or None\n"
-                                   "    ADC input range in V, as reported by "
-                                   "the instrument.\n"
-                                   "adc_bits : int or None\n"
-                                   "    ADC resolution in bits.\n"
+                                   "    ADC full-scale amplitude in V: the "
+                                   "int8 range [-127, 127] spans "
+                                   "[-input_range_v, +input_range_v].\n"
                                    "gain_db : float or None\n"
                                    "    Receiver gain in dB.\n"
                                    "polarity_positive : bool or None\n"
@@ -111,9 +104,7 @@ void bind_header(nb::module_& m) {
                 const std::string& mode, const std::string& transducer_in,
                 const std::string& transducer_through,
                 const std::string& cellid, std::int64_t downsample_factor,
-                nb::object extra, std::optional<double> volts_per_lsb,
-                std::optional<double> input_range_v,
-                std::optional<std::int64_t> adc_bits,
+                nb::object extra, std::optional<double> input_range_v,
                 std::optional<double> gain_db,
                 std::optional<bool> polarity_positive) {
                  new (h) sam_header(scanspline, nlines, scanlen, samplerate,
@@ -123,9 +114,7 @@ void bind_header(nb::module_& m) {
                  if (!extra.is_none()) {
                      h->extra = py_to_extra(extra);
                  }
-                 h->volts_per_lsb = volts_per_lsb;
                  h->input_range_v = input_range_v;
-                 h->adc_bits = adc_bits;
                  h->gain_db = gain_db;
                  h->polarity_positive = polarity_positive;
              },
@@ -135,9 +124,8 @@ void bind_header(nb::module_& m) {
              nb::arg("mode") = "", nb::arg("transducer_in") = "",
              nb::arg("transducer_through") = "", nb::arg("cellid") = "",
              nb::arg("downsample_factor") = 1, nb::arg("extra") = nb::none(),
-             nb::kw_only(), nb::arg("volts_per_lsb") = nb::none(),
-             nb::arg("input_range_v") = nb::none(),
-             nb::arg("adc_bits") = nb::none(), nb::arg("gain_db") = nb::none(),
+             nb::kw_only(), nb::arg("input_range_v") = nb::none(),
+             nb::arg("gain_db") = nb::none(),
              nb::arg("polarity_positive") = nb::none(),
              "Create a SAM header.\n\n"
                      "Parameters\n"
@@ -170,8 +158,7 @@ void bind_header(nb::module_& m) {
                      "    Downsampling factor applied to the acquisition.\n"
                      "extra : dict, optional\n"
                      "    Additional metadata as key-value pairs.\n"
-                     "volts_per_lsb, input_range_v, adc_bits, gain_db, "
-                     "polarity_positive : optional, "
+                     "input_range_v, gain_db, polarity_positive : optional, "
                      "keyword-only\n"
                      "    Optional calibration/provenance fields; see the "
                      "class docstring.  None means unknown.")
@@ -201,12 +188,12 @@ void bind_header(nb::module_& m) {
                 "Cell identifier.")
         .def_rw("downsample_factor", &sam_header::downsample_factor,
                 "Downsampling factor applied to the acquisition.")
-        .def_rw("volts_per_lsb", &sam_header::volts_per_lsb, nb::arg().none(),
-                "Volts per int8 count of the stored signals, or None.")
         .def_rw("input_range_v", &sam_header::input_range_v, nb::arg().none(),
-                "ADC input range in V as reported by the instrument, or None.")
-        .def_rw("adc_bits", &sam_header::adc_bits, nb::arg().none(),
-                "ADC resolution in bits, or None.")
+                "ADC full-scale amplitude in V (int8 [-127, 127] spans "
+                "[-input_range_v, +input_range_v]), or None.")
+        .def_prop_ro("volts_per_lsb", &sam_header::volts_per_lsb,
+                     "Volts per int8 count, ``input_range_v / 127``, or None "
+                     "when ``input_range_v`` is None.  Derived, not stored.")
         .def_rw("gain_db", &sam_header::gain_db, nb::arg().none(),
                 "Receiver gain in dB, or None.")
         .def_rw("polarity_positive", &sam_header::polarity_positive,
@@ -255,35 +242,13 @@ void bind_header(nb::module_& m) {
                      "    Sample times in ns, "
                      "``tzero + (start + i) / samplerate * 1e3`` for "
                      "``i < end - start``.")
-        .def("set_adc_calibration", &sam_header::set_adc_calibration,
-             nb::arg("input_range_v"), nb::arg("adc_bits") = nb::none(),
-             "Set ``input_range_v``, ``adc_bits`` and the derived "
-             "``volts_per_lsb`` together.\n\n"
-                     "``input_range_v`` is the ADC full-scale amplitude: the "
-                     "stored int8 range [-127, 127] spans "
-                     "[-input_range_v, +input_range_v] volts, so "
-                     "``volts_per_lsb = input_range_v / 127``.  ``adc_bits`` "
-                     "is provenance only (data requantised to int8 keeps the "
-                     "same mapping).\n\n"
-                     "Parameters\n"
-                     "----------\n"
-                     "input_range_v : float\n"
-                     "    ADC full-scale amplitude in V; finite and positive.\n"
-                     "adc_bits : int, optional\n"
-                     "    ADC resolution in bits, in [1, 32].\n\n"
-                     "Raises\n"
-                     "------\n"
-                     "ValueError\n"
-                     "    For an invalid range or bit count.")
         .def("has_volts_calibration", &sam_header::has_volts_calibration,
-             "Whether ``volts_per_lsb`` is set.")
+             "Whether ``input_range_v`` is set.")
         .def("validate_calibration", &sam_header::validate_calibration,
              "Check the set calibration fields.\n\n"
-                     "Raises ValueError when ``volts_per_lsb`` or "
-                     "``input_range_v`` is non-finite or not positive, "
-                     "``adc_bits`` is outside [1, 32], ``gain_db`` is "
-                     "non-finite, or ``volts_per_lsb`` differs from "
-                     "``input_range_v / 127`` by more than 1e-6 (relative).  "
+                     "Raises ValueError when ``input_range_v`` is "
+                     "non-finite or not positive, or ``gain_db`` is "
+                     "non-finite.  "
                      "Unset fields are not checked.  ``write_h5sam`` calls "
                      "this before writing.")
         .def("gain_linear", &sam_header::gain_linear,
@@ -297,14 +262,14 @@ void bind_header(nb::module_& m) {
              nb::arg("counts"),
              "Convert int8 counts to volts (``counts * volts_per_lsb``).\n\n"
                      "Pure amplitude scaling without polarity or gain "
-                     "correction.  Raises ValueError when ``volts_per_lsb`` "
+                     "correction.  Raises ValueError when ``input_range_v`` "
                      "is None.")
         .def("volts_to_counts", &sam_header::volts_to_counts,
              nb::arg("volts"),
              "Convert volts to int8 counts (``volts / volts_per_lsb``).\n\n"
                      "Useful to express a volt threshold as the fraction of "
                      "127 expected by ``align_zgate`` and ``xgate``.  Raises "
-                     "ValueError when ``volts_per_lsb`` is None.")
+                     "ValueError when ``input_range_v`` is None.")
         .def("copy", [](const sam_header& h) { return h; },
              "Return a copy of the header.")
         .def("__str__", [](const sam_header& h) { return header_json_str(h); },
