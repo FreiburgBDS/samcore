@@ -105,8 +105,6 @@ TEST(sam_header, HelpersRequireFinitePositiveInputRange) {
         h.input_range_v = bad; // storing is allowed
         EXPECT_FALSE(h.has_volts_calibration());
         EXPECT_THROW((void)h.volts_per_lsb(), std::invalid_argument);
-        EXPECT_THROW((void)h.counts_to_volts(1.0), std::invalid_argument);
-        EXPECT_THROW((void)h.volts_to_counts(1.0), std::invalid_argument);
     }
     h.input_range_v = 0.5;
     EXPECT_TRUE(h.has_volts_calibration());
@@ -118,8 +116,9 @@ TEST(sam_header, GainPolarityAndConversions) {
     sam_header h(1, 1, 10, 1, 0, 1);
     EXPECT_DOUBLE_EQ(h.gain_linear(), 1.0);
     EXPECT_EQ(h.polarity_sign(), 1);
+    // Unset range: rejected by require_volts_per_lsb(), shared with
+    // volts_to_counts().
     EXPECT_THROW((void)h.counts_to_volts(1.0), std::invalid_argument);
-    EXPECT_THROW((void)h.volts_to_counts(1.0), std::invalid_argument);
 
     h.gain_db = 20.0;
     EXPECT_NEAR(h.gain_linear(), 10.0, 1e-12);

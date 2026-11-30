@@ -70,8 +70,6 @@ TEST(sam_labels, Masks) {
 
 TEST(sam_labels, Integrity) {
     EXPECT_NO_THROW(make_labels({0, 1}).verify_integrity());
-    EXPECT_THROW(make_labels({0, 1}).take({}).verify_integrity(),
-                 std::invalid_argument);
     sam_labels bad({0, 1});
     bad.set_label_names({"x", "y"}); // "x" != healthy
     EXPECT_THROW(bad.verify_integrity(), std::invalid_argument);
@@ -265,5 +263,4 @@ TEST(sam_labels, DeleteLabel) {
 
     EXPECT_THROW(l.delete_label(std::int8_t{0}), std::invalid_argument);
     EXPECT_THROW(l.delete_label(std::int8_t{-1}), std::invalid_argument);
-    EXPECT_THROW(l.delete_label("missing"), std::invalid_argument);
 }

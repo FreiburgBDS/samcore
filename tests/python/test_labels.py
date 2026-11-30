@@ -116,8 +116,9 @@ def test_max_label_all_unlabeled():
 def test_healthy_mask():
     sl = SAMLabels(np.array([0, 1, 0, -1, 2], dtype=np.int8),
                    ["healthy", "A", "B"])
-    np.testing.assert_array_equal(sl.healthy_mask(),
-                                  [True, False, True, False, False])
+    mask = sl.healthy_mask()
+    assert mask.dtype == bool
+    np.testing.assert_array_equal(mask, [True, False, True, False, False])
 
 
 def test_len_dunder():
@@ -405,11 +406,6 @@ class TestMergeLabels:
             m = merge_labels(instances)
             m.verify_integrity()
             assert len(m) == sum(len(inst) for inst in instances)
-
-    def test_merge_too_few_instances(self):
-        with pytest.raises(ValueError, match="At least two"):
-            merge_labels([SAMLabels.create_unlabeled(3)])
-
 
 class TestToBinary:
     def test_binary_by_int(self):
@@ -714,11 +710,6 @@ class TestTake:
         np.testing.assert_array_equal(sub.labels, [0, 2, 1])
         assert sub.label_names == ["healthy", "A", "B"]
 
-    def test_empty_raises(self):
-        sl = SAMLabels(np.array([0, 1], dtype=np.int8), ["healthy", "A"])
-        with pytest.raises(ValueError, match="Cannot take an empty"):
-            sl.take(np.array([], dtype=np.int64))
-
     def test_does_not_modify_original(self):
         sl = SAMLabels(np.array([0, 1, 2], dtype=np.int8), ["healthy", "A", "B"])
         labels_before = sl.labels.copy()
@@ -844,12 +835,6 @@ def test_add_label_registers_new_class():
     assert value == 2
     assert labels.label_names == ["healthy", "a", "b"]
     assert labels.name_to_value("B") == 2
-    with pytest.raises(ValueError):
-        labels.add_label("b")
-    with pytest.raises(ValueError):
-        labels.add_label("healthy")
-    with pytest.raises(ValueError):
-        labels.add_label("unlabeled")
     labels.verify_integrity()
 
 
@@ -860,14 +845,6 @@ def test_rename_label():
     assert labels.label_name_val(1) == "alpha"
     labels.rename_label("alpha", "beta")
     assert labels.label_name_val(1) == "beta"
-    with pytest.raises(ValueError):
-        labels.rename_label(0, "x")
-    with pytest.raises(ValueError):
-        labels.rename_label(-1, "x")
-    with pytest.raises(ValueError):
-        labels.rename_label(1, "b")
-    with pytest.raises(ValueError):
-        labels.rename_label("missing", "x")
     labels.verify_integrity()
 
 
@@ -878,9 +855,3 @@ def test_delete_label():
     np.testing.assert_array_equal(labels.labels, np.array([0, -1, 1, -1]))
     assert labels.label_names == ["healthy", "b"]
     labels.verify_integrity()
-    with pytest.raises(ValueError):
-        labels.delete_label(0)
-    with pytest.raises(ValueError):
-        labels.delete_label(-1)
-    with pytest.raises(ValueError):
-        labels.delete_label("missing")

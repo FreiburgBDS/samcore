@@ -6,6 +6,7 @@ utils operate on 2-D PSD arrays (float32 at the boundary), so only the
 
 import numpy as np
 
+import samcore
 from samcore import preprocessing, utils
 
 
@@ -306,3 +307,47 @@ def test_fft_spectrum_matches_numpy():
     ref_f = np.fft.rfftfreq(128, d=0.5)
     np.testing.assert_allclose(freqs, ref_f, rtol=1e-6)
     np.testing.assert_allclose(mag, ref, rtol=1e-5, atol=1e-4)
+
+
+# ── module-level bindings (one call each) ─────────────────────────────────────
+
+
+def test_preprocessing_module():
+    rng = np.random.default_rng(0)
+    data = rng.standard_normal((8, 256)).astype(np.float32)
+    out = samcore.preprocessing.lp(data, 10.0, 100.0)
+    assert out.shape == data.shape
+    assert out.dtype == np.float32
+    assert samcore.preprocessing.bp(data, 5.0, 20.0, 100.0).shape == data.shape
+    assert samcore.preprocessing.normalize(data, "max").shape == data.shape
+    assert samcore.preprocessing.savgol(data, 7, 2).shape == data.shape
+    assert samcore.preprocessing.medfilt(data, 5).shape == data.shape
+    assert samcore.preprocessing.gate(data, 10, 100).shape == (8, 90)
+    assert samcore.preprocessing.detrend(data).shape == data.shape
+    assert samcore.preprocessing.envelope(data).shape == data.shape
+    assert samcore.preprocessing.analytic(data).shape == data.shape
+    assert samcore.preprocessing.analytic(data).dtype == np.complex64
+    mean, var = samcore.preprocessing.phase_stats(data)
+    assert mean.shape == (8,)
+    assert var.shape == (8,)
+    assert samcore.preprocessing.moving_average(data, 5).shape == data.shape
+
+
+def test_utils_module():
+    rng = np.random.default_rng(1)
+    data = rng.standard_normal((4, 128)).astype(np.float32)
+    k = samcore.utils.kurt(data)
+    assert k.shape == (4,)
+    mag, freqs = samcore.utils.fft_spec(data[0])
+    assert mag.shape == (65,)
+    psd = np.abs(data) ** 2
+    e = samcore.utils.spectral_entropy(psd)
+    assert e.shape == (4,)
+    fl = samcore.utils.spectral_flatness(psd)
+    assert fl.shape == (4,)
+    c = samcore.utils.spectral_centroid(freqs[:65], psd[:, :65])
+    assert c.shape == (4,)
+    r = samcore.utils.spectral_energy_ratio(freqs[:65], psd[:, :65], 10.0)
+    assert r.shape == (4,)
+    t = samcore.utils.time_index(0.0, 10.0, 5)
+    assert len(t) == 5

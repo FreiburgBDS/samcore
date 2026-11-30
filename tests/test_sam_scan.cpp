@@ -214,14 +214,11 @@ TEST(sam_scan, DownsampleMedianOddFactor) {
 }
 
 TEST(sam_scan, DownsampleStartsFolded) {
-    auto h = make_scan(2, 2, 100, true);
-    h.downsample(10, downsample_mode::mean);
-    if (h.starts().has_value()) {
-        for (auto s : *h.starts()) {
-            EXPECT_GE(s, -1);
-            EXPECT_LT(s, 10);
-        }
-    }
+    auto h = make_scan(2, 2, 100, true); // starts {-1, 1, 2, 3}
+    h.downsample(2, downsample_mode::mean);
+    // valid starts are rescaled to the new sample grid; -1 stays unaligned
+    ASSERT_TRUE(h.starts().has_value());
+    EXPECT_EQ(*h.starts(), (std::vector<std::int32_t>{-1, 0, 1, 1}));
 }
 
 TEST(sam_scan, DownsampleValidation) {

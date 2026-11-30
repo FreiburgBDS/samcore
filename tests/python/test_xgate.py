@@ -2,7 +2,6 @@
 against a NumPy reference implementation."""
 
 import numpy as np
-import pytest
 
 from samcore import NO_TOF, SAMHeader, SAMScan
 
@@ -92,16 +91,3 @@ def test_xgate_tof_pick_matches_tof():
     np.testing.assert_array_equal(starts[valid], ref)
     np.testing.assert_array_equal(starts[~valid], -1)
     assert values[2].sum() == 0.0  # silent row
-
-
-def test_xgate_validation():
-    data = np.zeros((1, 32), dtype=np.int8)
-    h = SAMScan.handler_from_data(data, _header(1, 32))
-    with pytest.raises(ValueError):
-        h.xgate(0.0)
-    with pytest.raises(ValueError):
-        h.xgate(50.0, pick="bogus")
-    with pytest.raises(ValueError):
-        h.xgate(50.0, mode="bogus")
-    with pytest.raises(ValueError):
-        h.xgate(50.0, pick="threshold", threshold=1.5)

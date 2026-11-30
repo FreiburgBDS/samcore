@@ -116,13 +116,6 @@ class TestRotatePermutation:
                                                       (h.data.shape[0], 1)))
 
 
-class TestRotateValidation:
-    @pytest.mark.parametrize("bad", [45, 1, 100, -10, 720 + 45])
-    def test_bad_degrees_raises(self, bad):
-        with pytest.raises(ValueError, match="90, 180, or 270"):
-            _make_handler().rotate(bad)
-
-
 class TestMirrorShape:
     @pytest.mark.parametrize("orientation", ["x", "y", "X", "Y"])
     def test_shape_unchanged(self, orientation):

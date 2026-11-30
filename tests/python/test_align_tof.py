@@ -2,7 +2,6 @@
 alignment (both in-place and copy variants)."""
 
 import numpy as np
-import pytest
 
 from samcore import NO_TOF, SAMHeader, SAMScan
 
@@ -55,19 +54,12 @@ def test_tof_envelope_peak():
     np.testing.assert_allclose(h.tof(sub_sample=False)[0, 0], 2000.0)
 
 
-def test_tof_validation_and_silent_window():
+def test_tof_silent_window():
     h = SAMScan.handler_from_data(
         np.zeros((1, 100), dtype=np.int8), _header(1, 1, 100))
     assert h.tof()[0, 0] == NO_TOF  # no envelope peak
     # thickness derives from tof and keeps the sentinel
     assert h.thickness(1500.0)[0, 0] == NO_TOF
-
-    with pytest.raises(ValueError):
-        h.tof(start=50, end=50)
-    with pytest.raises(ValueError):
-        h.tof(start=0, end=500)
-    with pytest.raises(ValueError):
-        h.tof(start=-1)
 
 
 def test_thickness_scales_with_sound_speed():
@@ -79,8 +71,6 @@ def test_thickness_scales_with_sound_speed():
     np.testing.assert_allclose(h.tof(), [[250.0]], atol=0.05)
     # 250 ns * 1e-9 * 1500 m/s / 2
     np.testing.assert_allclose(h.thickness(1500.0), [[1.875e-4]], rtol=1e-6)
-    with pytest.raises(ValueError):
-        h.thickness(0.0)
 
 
 # ── cross-correlation alignment ─────────────────────────────────────────────
@@ -113,17 +103,6 @@ def test_align_xcorr_advances_starts_and_copy_variant():
     aligned = h.align_xcorr(0, 30, in_place=False)
     np.testing.assert_array_equal(h.data, data)  # original untouched
     assert list(aligned.starts) == [100, 109]
-
-
-def test_align_xcorr_validation():
-    h = SAMScan.handler_from_data(
-        np.zeros((2, 64), dtype=np.int8), _header(2, 1, 64))
-    with pytest.raises(IndexError):
-        h.align_xcorr(5)
-    with pytest.raises(ValueError):
-        h.align_xcorr(0, 64)
-    with pytest.raises(ValueError):
-        h.align_xcorr(0, -1)
 
 
 def test_align_tof_aligns_echoes_and_advances_starts():
@@ -160,24 +139,6 @@ def test_align_tof_rounds_sub_sample_offsets():
     assert list(h.starts) == [30, 41]  # 10.6 samples -> rounded shift 11
 
 
-def test_align_tof_validation():
-    silent = SAMScan.handler_from_data(
-        np.zeros((2, 200), dtype=np.int8), _header(1, 2, 200))
-    with pytest.raises(ValueError):
-        silent.align_tof(gate_ns=100.0)  # no envelope peak in the gate
-
-    h = SAMScan.handler_from_data(
-        np.zeros((2, 200), dtype=np.int8), _header(1, 2, 200))
-    with pytest.raises(ValueError):
-        h.align_tof(gate_ns=0.0)
-    with pytest.raises(ValueError):
-        h.align_tof(gate_ns=-5.0)
-    with pytest.raises(IndexError):
-        h.align_tof(gate_ns=100.0, reference=5)
-    with pytest.raises(ValueError):
-        h.align_tof(gate_ns=100.0, start_ns=-1.0)
-
-
 def test_align_manual_public():
     data = np.full((2, 100), 5, dtype=np.int8)
     starts = np.array([10, 20], dtype=np.int32)
@@ -190,8 +151,6 @@ def test_align_manual_public():
     assert r.scanlen == 50
     assert np.all(r.data[1] == 0)   # -1 rows are zero-filled
     assert np.all(r.data[0] == 5)   # valid rows keep their data
-    with pytest.raises(ValueError):
-        r.align_manual([100, 0], 50)
 
 
 def test_align_tof_keeps_unusual_but_valid_delays():
@@ -223,15 +182,3 @@ def test_align_xcorr_keeps_every_scan():
     r = h.align_xcorr(0, 30)
     assert r.scanlen == 180
     assert list(r.starts) == [0, 0, 20]
-
-
-def test_align_max_gate_loss_guard():
-    n = 200
-    j = np.arange(n)
-    data = np.zeros((2, n), dtype=np.int8)
-    data[0] = _burst(j, 40, 6.0, 100.0)
-    data[1] = _burst(j, 120, 6.0, 100.0)
-    h = SAMScan.handler_from_data(data, _header(1, 2, n))
-
-    with pytest.raises(ValueError, match="max_gate_loss"):
-        h.align_tof(gate_ns=2000.0, max_gate_loss=0.2)

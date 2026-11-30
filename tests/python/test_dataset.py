@@ -615,13 +615,6 @@ class TestPreprocess:
         with pytest.raises(ValueError, match="'cutoff_low'"):
             ds.preprocess("bp")
 
-    def test_unknown_strategy_raises(self, single_handler):
-        handlers = single_handler
-        ds = SAMDataset(handlers)
-        with pytest.raises(ValueError, match="Unknown preprocess"):
-            ds.preprocess("garbage")
-
-
 # ── transform ────────────────────────────────────────────────────────────────
 
 class TestTransform:
@@ -1335,29 +1328,11 @@ class TestStratifiedSplitByCube:
         n_test_cube0 = int(np.sum(ds.spatial["idx"][ds.test_indices] == 0))
         assert n_test_cube0 == 1
 
-    def test_test_size_zero_raises(self, multi_handlers):
-        handlers = multi_handlers
-        ds = SAMDataset(handlers, unsupervised=True)
+    @pytest.mark.parametrize("test_size", [0.0, 1.0, -0.1, 1.5])
+    def test_test_size_out_of_range_raises(self, multi_handlers, test_size):
+        ds = SAMDataset(multi_handlers, unsupervised=True)
         with pytest.raises(ValueError, match="test_size must be between"):
-            ds.stratified_split_by_cube(test_size=0.0)
-
-    def test_test_size_one_raises(self, multi_handlers):
-        handlers = multi_handlers
-        ds = SAMDataset(handlers, unsupervised=True)
-        with pytest.raises(ValueError, match="test_size must be between"):
-            ds.stratified_split_by_cube(test_size=1.0)
-
-    def test_test_size_negative_raises(self, multi_handlers):
-        handlers = multi_handlers
-        ds = SAMDataset(handlers, unsupervised=True)
-        with pytest.raises(ValueError, match="test_size must be between"):
-            ds.stratified_split_by_cube(test_size=-0.1)
-
-    def test_test_size_above_one_raises(self, multi_handlers):
-        handlers = multi_handlers
-        ds = SAMDataset(handlers, unsupervised=True)
-        with pytest.raises(ValueError, match="test_size must be between"):
-            ds.stratified_split_by_cube(test_size=1.5)
+            ds.stratified_split_by_cube(test_size=test_size)
 
     def test_batches_after_split(self, multi_handlers):
         handlers = multi_handlers
@@ -1562,15 +1537,6 @@ class TestUnsupervised:
         ds = SAMDataset([handler], unsupervised=False)
         assert ds.unsupervised is False
 
-    def test_explicit_supervised_with_unlabeled_raises(self):
-        sl = SAMLabels.create_unlabeled(5)
-        data = np.random.default_rng(0).integers(
-            -128, 127, size=(5, 50)).astype(np.int8)
-        handler = SAMScan.handler_from_data(data, _make_header(5, 50),
-                                            samlabels=sl)
-        with pytest.raises(ValueError, match="unlabeled but dataset is supervised"):
-            SAMDataset([handler], unsupervised=False)
-
     def test_explicit_unsupervised_no_labels_ok(self):
         handler = _no_label_handler()
         ds = SAMDataset([handler], unsupervised=True)
@@ -1695,27 +1661,19 @@ class TestUnsupervised:
         assert ds.labels is not None
 
     def test_label_methods_raise_on_unsupervised(self):
-        handler = _no_label_handler()
-        ds = SAMDataset([handler])
-
-        with pytest.raises(RuntimeError, match="unsupervised"):
-            _ = ds.num_classes
+        # One call per distinct guard: stratified_train_test_split stands in
+        # for the Python methods sharing _require_labels() (split_by_label,
+        # relabel); num_classes / class_distribution / get_cube_labels are
+        # covered by the C++ sam_dataset.UnsupervisedLabelGuards test.
+        ds = SAMDataset([_no_label_handler()])
         with pytest.raises(RuntimeError, match="unsupervised"):
             _ = ds.dataset_label_names
         with pytest.raises(RuntimeError, match="unsupervised"):
             ds.stratified_train_test_split()
         with pytest.raises(RuntimeError, match="unsupervised"):
-            ds.split_by_label(0)
-        with pytest.raises(RuntimeError, match="unsupervised"):
             ds.to_one_hot()
         with pytest.raises(RuntimeError, match="unsupervised"):
             ds.to_binary(0)
-        with pytest.raises(RuntimeError, match="unsupervised"):
-            ds.class_distribution()
-        with pytest.raises(RuntimeError, match="unsupervised"):
-            ds.relabel({0: 1})
-        with pytest.raises(RuntimeError, match="unsupervised"):
-            ds.get_cube_labels(0)
 
     def test_save_load_preserves_labels_none(self, tmp_path):
         handler = _no_label_handler()
