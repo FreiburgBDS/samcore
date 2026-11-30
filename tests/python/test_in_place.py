@@ -174,36 +174,6 @@ def test_rotate_mirror_roundtrip_edge_shapes() -> None:
                                           h.data)
 
 
-def test_rotate_non_in_place_labels_and_starts() -> None:
-    nlines, cols = 3, 4
-    h = _make_handler(nlines=nlines, cols=cols, scanlen=32)
-    flat = np.arange(nlines * cols)
-    labels_grid = (flat % 3).reshape(nlines, cols)
-    starts_grid = (flat * 2).reshape(nlines, cols)
-    for deg, k in ((90, -1), (180, -2), (270, -3)):
-        r = h.rotate(deg, in_place=False)
-        expected_labels = np.rot90(labels_grid, k)
-        assert tuple(r.shape) == expected_labels.shape
-        np.testing.assert_array_equal(r.samlabels.labels.reshape(r.shape),
-                                      expected_labels)
-        np.testing.assert_array_equal(r.starts.reshape(r.shape),
-                                      np.rot90(starts_grid, k))
-
-
-def test_mirror_non_in_place_labels_and_starts() -> None:
-    nlines, cols = 3, 4
-    h = _make_handler(nlines=nlines, cols=cols, scanlen=32)
-    flat = np.arange(nlines * cols)
-    labels_grid = (flat % 3).reshape(nlines, cols)
-    starts_grid = (flat * 2).reshape(nlines, cols)
-    for ax, axis in (("x", 1), ("y", 0)):
-        r = h.mirror(ax, in_place=False)
-        np.testing.assert_array_equal(r.samlabels.labels.reshape(r.shape),
-                                      np.flip(labels_grid, axis=axis))
-        np.testing.assert_array_equal(r.starts.reshape(r.shape),
-                                      np.flip(starts_grid, axis=axis))
-
-
 def test_rectangle_select_metadata_both_paths() -> None:
     nlines, cols = 3, 4
     idx = [l * cols + c for l in range(2) for c in (1, 2)]

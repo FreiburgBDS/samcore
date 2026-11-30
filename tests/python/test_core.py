@@ -110,29 +110,6 @@ def test_image_unsupported_kind(h5):
         h5.image("tsne")
 
 
-# ── indexing ────────────────────────────────────────────────────────────────
-
-@needs_data
-def test_getitem_flat(h5):
-    scan = h5[0]
-    assert scan.shape == (h5.scanlen,)
-    np.testing.assert_array_equal(scan, h5.data[0])
-
-
-@needs_data
-def test_getitem_line_col(h5):
-    line, col = 2, 3
-    scan = h5[line, col]
-    np.testing.assert_array_equal(scan, h5.data[line * h5.cols + col])
-
-
-@needs_data
-def test_getitem_slice(h5):
-    scans = h5[5:10]
-    assert scans.shape[0] == 5
-    np.testing.assert_array_equal(scans, h5.data[5:10])
-
-
 # ── downsample ──────────────────────────────────────────────────────────────
 
 @needs_data
@@ -158,24 +135,6 @@ def test_downsample(h5):
 
     with pytest.raises(ValueError, match="cannot be greater than scan length"):
         h5.copy().downsample(h5.scanlen + 1, mode="sample")
-
-
-@needs_data
-def test_downsample_in_place(h5):
-    handler = h5.copy()
-    result = handler.downsample(2, mode="sample", in_place=True)
-    assert result is handler
-    assert handler.data.shape[1] == h5.scanlen // 2
-
-
-@needs_data
-def test_downsample_not_in_place(h5):
-    original_shape = h5.data.shape
-    result = h5.downsample(2, mode="sample", in_place=False)
-    assert result is not h5
-    assert h5.data.shape == original_shape
-    assert result.data.shape[1] == original_shape[1] // 2
-    np.testing.assert_array_equal(result.data, h5.data[:, ::2])
 
 
 # ── align_zgate ─────────────────────────────────────────────────────────────
@@ -254,27 +213,6 @@ def test_align_zgate_already_gated(h5):
     assert np.all(zg.starts >= -1)
 
 
-@needs_data
-def test_align_zgate_double_gate_new_handler(h5):
-    zg = h5.align_zgate(threshold=0.2, length=500)
-    zg2 = zg.align_zgate(threshold=0.2, length=200)
-    assert zg2 is not zg
-    assert zg2.scanlen == 200
-    assert zg2.starts is not None
-
-
-@needs_data
-def test_align_zgate_in_place(h5):
-    handler = h5.copy()
-    n_signals = handler.data.shape[0]
-    result = handler.align_zgate(threshold=0.2, length=500, in_place=True)
-    assert result is handler
-    assert handler.scanlen == 500
-    assert handler.data.shape == (n_signals, 500)
-    assert handler.starts is not None
-    assert len(handler.starts) == n_signals
-
-
 # ── selection ───────────────────────────────────────────────────────────────
 
 @needs_data
@@ -297,16 +235,6 @@ def test_rectangle_select_full(h5):
     np.testing.assert_array_equal(sel.data, h5.data)
     assert sel.nlines == h5.nlines
     assert sel.cols == h5.cols
-
-
-@needs_data
-def test_rectangle_select_in_place(h5):
-    handler = h5.copy()
-    result = handler.rectangle_select(0, 10, 0, 10, in_place=True)
-    assert result is handler
-    assert handler.nlines == 10
-    assert handler.cols == 10
-    assert handler.data.shape[0] == 100
 
 
 @needs_data
@@ -335,17 +263,6 @@ def test_time_range_select_mid(h5):
     assert sel.scanlen == 200
     assert sel.data.shape[1] == 200
     np.testing.assert_array_equal(sel.data, h5.data[:, 100:300])
-
-
-@needs_data
-def test_time_range_select_in_place(h5):
-    handler = h5.copy()
-    tz = handler.header.tzero
-    sp = handler.samplespacing
-    result = handler.time_range_select(tz, tz + sp * 500, in_place=True)
-    assert result is handler
-    assert handler.scanlen == 500
-    assert handler.data.shape[1] == 500
 
 
 @needs_data

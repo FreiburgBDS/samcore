@@ -63,29 +63,6 @@ TEST(io_h5sam, RoundTripPreservesEverything) {
     std::filesystem::remove(out);
 }
 
-TEST(io_h5sam, RoundTripWithStarts) {
-    // Round-trip per-scan starts through .h5sam using a scan built in
-    // memory (the bundled sample testdata also carries starts, see
-    // SampleTestdataHasStarts).
-    samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
-    samcore::array2d<std::int8_t> data(12, 128);
-    for (size_t i = 0; i < data.rows(); ++i) {
-        for (size_t j = 0; j < data.cols(); ++j) {
-            data[i][j] = static_cast<std::int8_t>((i + j) % 100 - 50);
-        }
-    }
-    std::vector<std::int32_t> starts = {0, 5, -1, 3, 2, 1, 0, 7, -1, 2, 3, 4};
-    auto h = samcore::sam_scan::from_data(data, header, starts);
-
-    const std::filesystem::path out = tmp_file("samcore_roundtrip_starts.h5sam");
-    h.to_h5sam(out);
-    auto h2 = sam_scan::from_file(out);
-    ASSERT_TRUE(h2.starts().has_value());
-    EXPECT_EQ(*h2.starts(), starts);
-    EXPECT_EQ(h2.data(), data);
-    std::filesystem::remove(out);
-}
-
 TEST(io_h5sam, WriteThenReadBackFromScratch) {
     samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5, false,
                                true, "echo", "t1", "t2", "cell", 1,

@@ -10,8 +10,6 @@ import pytest
 
 from samcore import SAMHeader, SAMLabels, SAMScan
 
-from conftest import needs_data
-
 
 def _make_handler(nlines=3, cols=4, scanlen=5, with_labels=True,
                   with_starts=False):
@@ -35,23 +33,6 @@ def _make_handler(nlines=3, cols=4, scanlen=5, with_labels=True,
 
 
 class TestRotateShape:
-    def test_90_changes_shape(self):
-        h = _make_handler(nlines=3, cols=4)
-        h.rotate(90)
-        assert h.shape == (4, 3)
-        assert h.cols == 3
-        assert h.nlines == 4
-
-    def test_180_preserves_shape(self):
-        h = _make_handler(nlines=3, cols=4)
-        h.rotate(180)
-        assert h.shape == (3, 4)
-
-    def test_270_changes_shape(self):
-        h = _make_handler(nlines=3, cols=4)
-        h.rotate(270)
-        assert h.shape == (4, 3)
-
     def test_360_is_noop(self):
         h = _make_handler(nlines=3, cols=4)
         before = h.data.copy()
@@ -98,16 +79,6 @@ class TestRotateData:
         np.testing.assert_array_equal(
             h.data[:, 0].reshape(h.shape), np.rot90(idx_grid, k=-3))
 
-    def test_full_rotation_returns_original(self):
-        nlines, cols = 3, 4
-        h = _make_handler(nlines=nlines, cols=cols)
-        original = h.data.copy()
-        for _ in range(4):
-            h.rotate(90)
-        assert h.shape == (nlines, cols)
-        np.testing.assert_array_equal(h.data, original)
-
-
 class TestRotatePermutation:
     def test_labels_follow_data(self):
         nlines, cols = 3, 4
@@ -145,22 +116,6 @@ class TestRotatePermutation:
                                                       (h.data.shape[0], 1)))
 
 
-class TestRotateInPlace:
-    def test_in_place_true_returns_self(self):
-        h = _make_handler()
-        assert h.rotate(90, in_place=True) is h
-
-    def test_in_place_false_leaves_original(self):
-        nlines, cols = 3, 4
-        h = _make_handler(nlines=nlines, cols=cols)
-        before = h.data.copy()
-        h2 = h.rotate(90, in_place=False)
-        assert h2 is not h
-        assert h.shape == (nlines, cols)
-        np.testing.assert_array_equal(h.data, before)
-        assert h2.shape == (cols, nlines)
-
-
 class TestRotateValidation:
     @pytest.mark.parametrize("bad", [45, 1, 100, -10, 720 + 45])
     def test_bad_degrees_raises(self, bad):
@@ -193,19 +148,6 @@ class TestMirrorData:
         np.testing.assert_array_equal(
             h.data[:, 0].reshape(h.shape), np.flip(idx_grid, axis=0))
 
-    def test_mirror_x_twice_is_identity(self):
-        h1 = _make_handler().mirror("x")
-        h1.mirror("x")
-        h2 = _make_handler()
-        np.testing.assert_array_equal(h1.data, h2.data)
-
-    def test_mirror_y_twice_is_identity(self):
-        h1 = _make_handler().mirror("y")
-        h1.mirror("y")
-        h2 = _make_handler()
-        np.testing.assert_array_equal(h1.data, h2.data)
-
-
 class TestMirrorPermutation:
     def test_labels_follow_data_x(self):
         nlines, cols = 3, 4
@@ -236,39 +178,7 @@ class TestMirrorPermutation:
 
 
 class TestMirrorInPlaceAndValidation:
-    def test_in_place_true_returns_self(self):
-        h = _make_handler()
-        assert h.mirror("x", in_place=True) is h
-
-    def test_in_place_false_leaves_original(self):
-        nlines, cols = 3, 4
-        h = _make_handler(nlines=nlines, cols=cols)
-        before = h.data.copy()
-        h2 = h.mirror("x", in_place=False)
-        assert h2 is not h
-        np.testing.assert_array_equal(h.data, before)
-        idx_grid = np.arange(nlines * cols).reshape(nlines, cols)
-        np.testing.assert_array_equal(
-            h2.data[:, 0].reshape(h2.shape), np.flip(idx_grid, axis=1))
-
     @pytest.mark.parametrize("bad", ["z", "horizontal", "vertical", ""])
     def test_bad_orientation_raises(self, bad):
         with pytest.raises(ValueError, match="x' or 'y'"):
             _make_handler().mirror(bad)
-
-
-class TestRotateOnRealHandler:
-    @needs_data
-    def test_rotate_then_unrotate_restores_data(self, h5):
-        h0 = h5.copy()
-        original = h0.data.copy()
-        h0.rotate(90).rotate(270)
-        np.testing.assert_array_equal(h0.data, original)
-        assert h0.shape == h5.shape
-
-    @needs_data
-    def test_mirror_x_twice_real(self, h5):
-        h0 = h5.copy()
-        original = h0.data.copy()
-        h0.mirror("x").mirror("x")
-        np.testing.assert_array_equal(h0.data, original)

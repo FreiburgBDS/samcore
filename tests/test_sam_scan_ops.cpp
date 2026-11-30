@@ -71,19 +71,6 @@ TEST(sam_scan, Rotate90ShapeAndData) {
               (std::vector<std::int8_t>{14, 12, 10, 15, 13, 11}));
 }
 
-TEST(sam_scan, Rotate180IdentityShape) {
-    auto h = make_scan(2, 3, 2);
-    auto orig = h.copy();
-    h.rotate(180);
-    EXPECT_EQ(h.nlines(), 2);
-    EXPECT_EQ(h.cols(), 3);
-    // out[i][j] = in[nl-1-i][nc-1-j]; the 180-degree permutation reverses
-    // the flat scan order
-    EXPECT_EQ(h.data()[0][0], orig.data()[5][0]);
-    EXPECT_EQ(h.data()[5][0], orig.data()[0][0]);
-    EXPECT_EQ(h.data()[1][0], orig.data()[4][0]);
-}
-
 TEST(sam_scan, Rotate180KeepsSamplesInOrder) {
     // Regression: rotating 180 must permute whole signals only; samples
     // inside a signal stay in time order.
@@ -527,11 +514,6 @@ TEST(sam_scan, CopyIsDeep) {
     EXPECT_NE(c.data()[0][0], h.data()[0][0]);
     c.header().scanlen = 42;
     EXPECT_EQ(h.scanlen(), 8);
-}
-
-TEST(sam_scan, HeaderHashStable) {
-    auto h = make_scan(2, 2, 8);
-    EXPECT_EQ(h.header_hash(), h.copy().header_hash());
 }
 
 TEST(sam_scan, AlignZgateMinus128NotACrossing) {

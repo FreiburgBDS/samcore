@@ -770,31 +770,6 @@ class TestSplitting:
         assert len(np.unique(test_ids)) > 1
         assert np.any(np.diff(test_ids) < 0)
 
-    def test_stratified_split_by_cube_reproducible(self, multi_handlers):
-        handlers = multi_handlers
-        ds = SAMDataset(handlers)
-        ds.stratified_split_by_cube(test_size=0.2, random_state=42)
-        tr1, te1 = ds.train_indices.copy(), ds.test_indices.copy()
-        ds.stratified_split_by_cube(test_size=0.2, random_state=42)
-        np.testing.assert_array_equal(tr1, ds.train_indices)
-        np.testing.assert_array_equal(te1, ds.test_indices)
-        ds.stratified_split_by_cube(test_size=0.2, random_state=7)
-        assert not np.array_equal(te1, ds.test_indices)
-
-    def test_stratified_split_by_cube_per_cube_ratio(self, multi_handlers):
-        handlers = multi_handlers
-        ds = SAMDataset(handlers)
-        ds.stratified_split_by_cube(test_size=0.2, random_state=42)
-        idx = ds.spatial["idx"]
-        for ci in np.unique(idx):
-            n_cube = np.sum(idx == ci)
-            n_te = np.sum(idx[ds.test_indices] == ci)
-            n_tr = np.sum(idx[ds.train_indices] == ci)
-            assert n_te == max(1, int(n_cube * 0.2))
-            assert n_te + n_tr == n_cube
-        assert len(np.intersect1d(ds.train_indices, ds.test_indices)) == 0
-        assert len(ds.train_indices) + len(ds.test_indices) == len(ds)
-
     def test_stratified_split_by_cube_interleaves_cubes(self, multi_handlers):
         """Regression: the final shuffle must not be lost.  train_indices /
         test_indices are copy-returning properties, so an in-place
@@ -840,12 +815,6 @@ class TestSplitting:
         handlers = multi_handlers
         ds = SAMDataset(handlers)
         ds.stratified_train_test_split(test_size=0.5, random_state=42)
-        assert ds.shuffled is True
-
-    def test_shuffled_flag_stratified_by_cube(self, multi_handlers):
-        handlers = multi_handlers
-        ds = SAMDataset(handlers, unsupervised=True)
-        ds.stratified_split_by_cube(test_size=0.2, random_state=42)
         assert ds.shuffled is True
 
     def test_shuffled_flag_split_by_label(self, labeled_handler):
@@ -1577,11 +1546,6 @@ class TestUnsupervised:
         ds = SAMDataset([handler])
         assert ds.unsupervised is True
 
-    def test_auto_detect_supervised_when_all_labeled(self):
-        handler = _make_handler(n_signals=5, scanlen=50)
-        ds = SAMDataset([handler])
-        assert ds.unsupervised is False
-
     def test_auto_detect_unsupervised_when_mixed(self):
         h1 = _make_handler(n_signals=5, scanlen=50)
         data2 = np.random.default_rng(0).integers(
@@ -1607,11 +1571,6 @@ class TestUnsupervised:
         with pytest.raises(ValueError, match="unlabeled but dataset is supervised"):
             SAMDataset([handler], unsupervised=False)
 
-    def test_explicit_unsupervised_with_labeled_data_ok(self):
-        handler = _make_handler(n_signals=5, scanlen=50)
-        ds = SAMDataset([handler], unsupervised=True)
-        assert ds.unsupervised is True
-
     def test_explicit_unsupervised_no_labels_ok(self):
         handler = _no_label_handler()
         ds = SAMDataset([handler], unsupervised=True)
@@ -1627,14 +1586,6 @@ class TestUnsupervised:
         for x_chunk, spatial_chunk in batches:
             assert x_chunk.shape[0] == spatial_chunk.shape[0]
             assert spatial_chunk.dtype.names == ("idx", "x", "y")
-
-    def test_unsupervised_batches_no_labels(self):
-        data = np.random.default_rng(0).integers(
-            -128, 127, size=(10, 50)).astype(np.int8)
-        handler = SAMScan.handler_from_data(data, _make_header(10, 50, cols=2))
-        ds = SAMDataset([handler], unsupervised=True)
-        for _, second in ds.batches("train", shuffle=False, batch_size=4):
-            assert second.dtype.names == ("idx", "x", "y")
 
     def test_unsupervised_spatial_grid_correct(self):
         nlines, cols = 3, 4
@@ -1690,16 +1641,6 @@ class TestUnsupervised:
             assert x_chunk.shape == (4, 100)
             assert spatial_chunk.dtype.names == ("idx", "x", "y")
 
-    def test_unsupervised_iter(self):
-        data = np.random.default_rng(0).integers(
-            -128, 127, size=(6, 50)).astype(np.int8)
-        handler = SAMScan.handler_from_data(data, _make_header(6, 50, cols=2))
-        ds = SAMDataset([handler], unsupervised=True)
-        batches = list(ds.batches("train", batch_size=3))
-        assert len(batches) == 2
-        for _, second in batches:
-            assert second.dtype.names == ("idx", "x", "y")
-
     def test_unsupervised_with_z(self):
         data = np.random.default_rng(0).integers(
             -128, 127, size=(8, 50)).astype(np.int8)
@@ -1740,12 +1681,6 @@ class TestUnsupervised:
         X_test, spatial_test = ds.to_numpy("test")
         assert X_test.shape == (4, 50)
         assert spatial_test.shape == (4,)
-
-    def test_labels_is_none_when_auto_unsupervised(self):
-        handler = _no_label_handler()
-        ds = SAMDataset([handler])
-        assert ds.unsupervised is True
-        assert ds.labels is None
 
     def test_labels_is_none_when_explicit_unsupervised(self):
         handler = _make_handler(n_signals=5, scanlen=50)

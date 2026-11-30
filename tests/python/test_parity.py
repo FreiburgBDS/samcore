@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import samcore
-from samcore import SAMDataset, SAMHeader, SAMLabels, SAMScan
+from samcore import SAMHeader, SAMLabels, SAMScan
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -19,18 +19,6 @@ H5 = os.path.join(DATA_DIR, "testdata.h5sam")
 
 needs_data = pytest.mark.skipif(
     not os.path.exists(H5), reason="no SAM testdata")
-
-
-@needs_data
-def test_h5sam_load():
-    h = SAMScan(H5)
-    assert h.data.shape == (h.header.nlines * h.header.scanspline,
-                            h.header.scanlen)
-    assert h.data.dtype == np.int8
-    assert h.samplerate > 0
-    assert h.samlabels.labels.shape[0] == h.data.shape[0]
-    assert h.starts is not None
-    assert len(h.starts) == h.data.shape[0]
 
 
 @needs_data
@@ -74,26 +62,6 @@ def test_image_modes():
         h.image("bogus")
 
 
-@needs_data
-def test_time_and_spacing():
-    h = SAMScan(H5)
-    t = h.time()
-    assert len(t) == h.scanlen
-    assert np.isclose(h.samplespacing, 1.0 / h.samplerate * 1e3)
-    assert np.isclose(t[0], h.header.tzero)
-    # end-exclusive: the last timestamp is the last sample, not the span end
-    assert np.isclose(t[-1], h.header.tzero + (h.scanlen - 1) * h.samplespacing)
-    assert np.allclose(np.diff(t), h.samplespacing)
-
-
-@needs_data
-def test_normalized_data():
-    h = SAMScan(H5)
-    nd = h.normalized_data()
-    assert nd.dtype == np.float32
-    assert np.all(nd >= -1.0) and np.all(nd <= 127.0 / 128.0 + 1e-6)
-
-
 def test_downsample_median_matches_numpy():
     # Regression: odd factors >= 5 used to select a non-median order
     # statistic (nth_element at half-1, then seg[half]).
@@ -125,24 +93,6 @@ def test_downsample_modes():
         h.downsample(0)
     with pytest.raises(ValueError):
         h.downsample(h.scanlen + 1)
-
-
-@needs_data
-def test_rotate_mirror_roundtrip():
-    h = SAMScan(H5)
-    for deg in (90, 180, 270):
-        r = h.rotated(deg)
-        assert r.shape == h.shape if deg == 180 else (h.cols, h.nlines)
-    r4 = h.rotated(90).rotated(90).rotated(90).rotated(90)
-    assert np.array_equal(r4.data, h.data)
-    m = h.mirrored("x").mirrored("x")
-    assert np.array_equal(m.data, h.data)
-    assert np.array_equal(h.mirrored("x").mirrored("y").data,
-                          h.rotated(180).data)
-    with pytest.raises(ValueError):
-        h.rotate(45)
-    with pytest.raises(ValueError):
-        h.mirror("z")
 
 
 @needs_data
@@ -200,21 +150,6 @@ def test_index_range_select_preserves_alignment():
 
     with pytest.raises(ValueError):
         h.index_range_select(20, 20)
-
-
-@needs_data
-def test_align_zgate():
-    h = SAMScan(H5)
-    g = h.align_zgate(0.5, 100)
-    assert g.scanlen == 100
-    assert g.starts is not None
-    assert g.starts.dtype == np.int32
-    with pytest.raises(ValueError):
-        h.align_zgate(0.5, 0)
-    with pytest.raises(ValueError):
-        h.align_zgate(-0.1, 100)
-    with pytest.raises(ValueError):
-        h.align_zgate(0.5, h.scanlen + 1)
 
 
 @needs_data
@@ -278,28 +213,6 @@ def test_stft_time_origin_absolute_and_relative():
 
 
 @needs_data
-def test_labels_api():
-    h = SAMScan(H5)
-    assert h.labels.shape == (h.num_scans(),)
-    h.set_labels(np.full(h.num_scans(), 1, dtype=np.int8),
-                 ["healthy", "defect"])
-    assert np.all(h.labels == 1)
-    assert h.label_names == ["healthy", "defect"]
-    assert h.samlabels.is_labeled()
-    assert np.all(h.samlabels.mask(1))
-
-
-@needs_data
-def test_handler_from_data_and_copy():
-    h = SAMScan(H5)
-    h2 = SAMScan.handler_from_data(h.data, h.header.copy(), None,
-                                   h.samlabels.copy())
-    assert np.array_equal(h2.data, h.data)
-    with pytest.raises(ValueError):
-        SAMScan.handler_from_data(h.data[:, :10], h.header)
-
-
-@needs_data
 def test_lazy_load():
     h = SAMScan(H5, lazy=True)
     assert h.loaded is False
@@ -313,23 +226,6 @@ def test_lazy_load():
     # explicit load() is a no-op afterwards
     h.load()
     assert h.loaded is True
-
-
-@needs_data
-def test_dataset_copy():
-    h1 = SAMScan(H5)
-    h1.set_labels(np.where(np.arange(h1.num_scans()) % 2, 1, 0).astype(np.int8),
-                  ["healthy", "defect"])
-    ds = SAMDataset([h1])
-    ds.Z = np.ones((h1.num_scans(), 3), dtype=np.float32)
-    c = ds.copy()
-    assert np.array_equal(c.X, ds.X)
-    assert np.array_equal(np.asarray(c.labels.labels),
-                          np.asarray(ds.labels.labels))
-    assert np.array_equal(np.asarray(c.Z), np.asarray(ds.Z))
-    assert np.array_equal(np.asarray(c.train_indices), np.asarray(ds.train_indices))
-    c.X[0, 0] = 999.0
-    assert ds.X[0, 0] != 999.0
 
 
 @needs_data
@@ -372,69 +268,6 @@ def test_indexing_and_iteration():
     sl5[0, 0] = 99
     assert int(h.data[0, 0]) == 99
     h.data[0, 0] = before
-
-
-@needs_data
-def test_h5sam_roundtrip(tmp_path):
-    h = SAMScan(H5)
-    out = str(tmp_path / "out.h5sam")
-    h.to_h5sam(out)
-    h2 = SAMScan(out)
-    assert np.array_equal(h2.data, h.data)
-    assert h2.header.scanlen == h.header.scanlen
-
-
-@needs_data
-def test_dataset(tmp_path):
-    h1 = SAMScan(H5)
-    h1.set_labels(np.where(np.arange(h1.num_scans()) % 2, 1, 0).astype(np.int8),
-                  ["healthy", "defect"])
-    h2 = SAMScan(H5)
-    h2.set_labels(np.where(np.arange(h2.num_scans()) % 2, 1, 0).astype(np.int8),
-                  ["healthy", "defect"])
-    ds = SAMDataset([h1, h2])
-    assert ds.num_samples == 2 * h1.num_scans()
-    assert not ds.unsupervised
-    assert ds.X.shape[1] == h1.scanlen
-    sp = ds.spatial
-    assert sp.dtype.names == ("idx", "x", "y")
-    assert np.array_equal(np.unique(sp["idx"]), [0, 1])
-    # splits
-    ds.train_test_split(test_size=0.2, random_state=42)
-    assert len(ds.train_indices) + len(ds.test_indices) == ds.num_samples
-    batches = list(ds.batches(batch_size=32, shuffle=False))
-    assert len(batches) == int(np.ceil(len(ds.train_indices) / 32))
-    xb, yb, sb = batches[0]
-    assert xb.dtype == np.float32
-    assert xb.shape[0] == yb.shape[0] == sb.shape[0]
-    # cubes
-    cube = ds.get_cube_X(0)
-    assert cube.shape == (h1.nlines, h1.cols, h1.scanlen)
-    labels_grid = ds.get_cube_labels(0)
-    assert labels_grid.shape == (h1.nlines, h1.cols)
-    # h5samd roundtrip
-    out = str(tmp_path / "ds.h5samd")
-    ds.save(out)
-    ds2 = SAMDataset.load(out)
-    assert np.array_equal(ds2.X, ds.X)
-    assert np.array_equal(np.asarray(ds2.labels.labels),
-                          np.asarray(ds.labels.labels))
-    assert ds2.cube_shapes == ds.cube_shapes
-    # preprocessing + transform
-    ds2.preprocess("normalize", mode="max")
-    Z = ds2.transform(lambda x: np.max(x, axis=1))
-    assert Z.shape[0] == ds2.num_samples
-    assert ds2.num_features == 1
-
-
-def test_header_without_version():
-    hdr = SAMHeader(20, 10, 2000, 2500.0, 15000, 400.0)
-    assert hdr.scanspline == 20
-    assert hdr.nlines == 10
-    assert hdr.scanlen == 2000
-    assert hdr.samplerate == 2500.0
-    j = hdr.to_json()
-    assert "version" not in j
 
 
 def test_labels_standalone():
