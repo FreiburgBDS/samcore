@@ -20,16 +20,13 @@ and ready-to-train machine-learning datasets.
 - **Fast C++ core**: the same functionality as `libsamcore`,
   OpenMP-parallelized and GIL-releasing for Python.
 
-The on-disk layout of both formats is documented in
-[DEVELOPMENT.md](https://github.com/FreiburgBDS/samcore/blob/main/DEVELOPMENT.md#file-formats).
-
 ## Installation
 
 ```sh
 pip install samcore
 ```
 
-To build from source, see [DEVELOPMENT.md](https://github.com/FreiburgBDS/samcore/blob/main/DEVELOPMENT.md).
+To build from source, see [Development](#development).
 
 ## Python usage
 
@@ -80,4 +77,5 @@ via `find_package(samcore REQUIRED)`.
 ## Development
 
 See [DEVELOPMENT.md](https://github.com/FreiburgBDS/samcore/blob/main/DEVELOPMENT.md)
-for build instructions, dependencies, file formats and the test suites.
+for build instructions, dependencies, the on-disk layout of both file formats
+and the test suites.
