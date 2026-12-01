@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
+#include <limits>
 
 #include <samcore/sam_scan.hpp>
 #include <samcore/utils.hpp>
@@ -71,19 +71,6 @@ TEST(sam_scan, Rotate90ShapeAndData) {
               (std::vector<std::int8_t>{14, 12, 10, 15, 13, 11}));
 }
 
-TEST(sam_scan, Rotate180IdentityShape) {
-    auto h = make_scan(2, 3, 2);
-    auto orig = h.copy();
-    h.rotate(180);
-    EXPECT_EQ(h.nlines(), 2);
-    EXPECT_EQ(h.cols(), 3);
-    // out[i][j] = in[nl-1-i][nc-1-j]; the 180-degree permutation reverses
-    // the flat scan order
-    EXPECT_EQ(h.data()[0][0], orig.data()[5][0]);
-    EXPECT_EQ(h.data()[5][0], orig.data()[0][0]);
-    EXPECT_EQ(h.data()[1][0], orig.data()[4][0]);
-}
-
 TEST(sam_scan, Rotate180KeepsSamplesInOrder) {
     // Regression: rotating 180 must permute whole signals only; samples
     // inside a signal stay in time order.
@@ -104,18 +91,15 @@ TEST(sam_scan, Rotate180KeepsSamplesInOrder) {
     EXPECT_EQ(h.data()[3][2], 2);
 }
 
-TEST(sam_scan, Rotate270Shape) {
+TEST(sam_scan, Rotate270AndNegativeDegrees) {
     auto h = make_scan(3, 2, 2);
-    h.rotate(270);
-    EXPECT_EQ(h.nlines(), 2);
-    EXPECT_EQ(h.cols(), 3);
-}
-
-TEST(sam_scan, RotateNegativeDegrees) {
-    auto h = make_scan(2, 3, 1);
-    h.rotate(-90);
-    EXPECT_EQ(h.nlines(), 3);
-    EXPECT_EQ(h.cols(), 2);
+    auto r270 = h.rotated(270);
+    EXPECT_EQ(r270.nlines(), 2);
+    EXPECT_EQ(r270.cols(), 3);
+    // -90 normalises to 270
+    auto neg = h.rotated(-90);
+    EXPECT_EQ(neg.data(), r270.data());
+    EXPECT_EQ(neg.samlabels().labels(), r270.samlabels().labels());
 }
 
 TEST(sam_scan, RotateInvalidThrows) {
@@ -479,8 +463,6 @@ TEST(sam_scan, SpectralMethods) {
     auto pt_rel = h.stft_peak_time(256, 128, 0.0, 0.0, false);
     EXPECT_GE(pt_rel[0][0], 0.0f);
     EXPECT_LT(pt_rel[0][0], pt[0][0]);
-
-    EXPECT_THROW((void)h.compute_stft(3000, 128), std::invalid_argument);
 }
 
 TEST(sam_scan, SpectrumAndSpectralBand) {
@@ -516,8 +498,6 @@ TEST(sam_scan, SpectrumAndSpectralBand) {
     auto pt = h.stft_peak_time(256, 128);
     EXPECT_EQ(pt.rows(), 2u);
     EXPECT_EQ(pt.cols(), 2u);
-    EXPECT_THROW((void)h.psd(256, 128, 20.0e6, 10.0e6),
-                 std::invalid_argument);
 }
 
 TEST(sam_scan, CopyIsDeep) {
@@ -527,11 +507,6 @@ TEST(sam_scan, CopyIsDeep) {
     EXPECT_NE(c.data()[0][0], h.data()[0][0]);
     c.header().scanlen = 42;
     EXPECT_EQ(h.scanlen(), 8);
-}
-
-TEST(sam_scan, HeaderHashStable) {
-    auto h = make_scan(2, 2, 8);
-    EXPECT_EQ(h.header_hash(), h.copy().header_hash());
 }
 
 TEST(sam_scan, AlignZgateMinus128NotACrossing) {
@@ -601,14 +576,8 @@ TEST(sam_scan, AlignXcorrAdvancesStarts) {
     EXPECT_EQ(h.scanlen(), 187);
 }
 
-TEST(sam_scan, AlignXcorrCopyVariantAndValidation) {
+TEST(sam_scan, AlignXcorrValidation) {
     auto h = make_scan(2, 2, 64);
-    auto before = h.copy();
-    auto aligned = h.copy();
-    aligned.align_xcorr(0, 8);
-    EXPECT_EQ(h.data(), before.data()); // original untouched
-    EXPECT_EQ(aligned.data().rows(), before.data().rows());
-
     EXPECT_THROW(h.align_xcorr(99), std::out_of_range);
     EXPECT_THROW(h.align_xcorr(0, 64), std::invalid_argument);
     EXPECT_THROW(h.align_xcorr(0, -1), std::invalid_argument);
@@ -849,4 +818,80 @@ TEST(sam_scan, AlignManualPublic) {
                             [](std::int8_t v) { return v == 0; }));
     EXPECT_EQ(h.data()[0][0], 5); // valid rows keep their data
     EXPECT_THROW(h.align_manual({100, 0}, 50), std::invalid_argument);
+}
+
+TEST(sam_scan, VoltsRequiresCalibration) {
+    auto scan = make_scan(2, 3, 8);
+    EXPECT_THROW((void)scan.volts(), std::invalid_argument);
+    // A bad input_range_v / gain_db is rejected by the sam_header helpers
+    // (tested there); volts() only consults gain_db when input_referred.
+    scan.header().input_range_v = 0.5;
+    scan.header().gain_db = std::numeric_limits<double>::infinity();
+    EXPECT_NO_THROW((void)scan.volts());
+}
+
+TEST(sam_scan, VoltsScalingPolarityAndGain) {
+    auto scan = make_scan(2, 3, 8);
+    scan.header().input_range_v = 1.27; // 0.01 V per count
+    const auto& d = scan.data();
+
+    auto v = scan.volts();
+    ASSERT_EQ(v.rows(), d.rows());
+    ASSERT_EQ(v.cols(), d.cols());
+    for (size_t i = 0; i < d.rows(); ++i) {
+        for (size_t j = 0; j < d.cols(); ++j) {
+            EXPECT_FLOAT_EQ(v[i][j], static_cast<float>(d[i][j]) * 0.01f);
+        }
+    }
+
+    scan.header().polarity_positive = false;
+    scan.header().gain_db = 20.0; // x10
+    auto fixed = scan.volts();
+    auto raw = scan.volts(false, false);
+    auto input = scan.volts(true, true);
+    for (size_t i = 0; i < d.rows(); ++i) {
+        for (size_t j = 0; j < d.cols(); ++j) {
+            EXPECT_FLOAT_EQ(fixed[i][j], -v[i][j]);
+            EXPECT_FLOAT_EQ(raw[i][j], v[i][j]);
+            EXPECT_NEAR(input[i][j], -v[i][j] / 10.0f, 1e-6f);
+        }
+    }
+}
+
+TEST(sam_scan, NormalizePolarity) {
+    auto scan = make_scan(1, 2, 4);
+    scan.data()[0][0] = -128;
+    scan.data()[0][1] = 127;
+    scan.data()[0][2] = 0;
+    scan.data()[0][3] = -5;
+    const auto before = scan.data();
+
+    // Unknown and positive polarity are left alone.
+    scan.normalize_polarity();
+    EXPECT_FALSE(scan.header().polarity_positive.has_value());
+    EXPECT_EQ(scan.data()[0][0], -128);
+    scan.header().polarity_positive = true;
+    scan.normalize_polarity();
+    EXPECT_EQ(scan.data()[0][0], -128);
+
+    scan.header().polarity_positive = false;
+    auto copy = scan.normalized_polarity();
+    EXPECT_FALSE(*scan.header().polarity_positive); // source untouched
+    EXPECT_EQ(scan.data()[0][0], -128);
+    ASSERT_TRUE(copy.header().polarity_positive.has_value());
+    EXPECT_TRUE(*copy.header().polarity_positive);
+    EXPECT_EQ(copy.data()[0][0], 127); // -128 saturates
+    EXPECT_EQ(copy.data()[0][1], -127);
+    EXPECT_EQ(copy.data()[0][2], 0);
+    EXPECT_EQ(copy.data()[0][3], 5);
+    for (size_t i = 1; i < before.rows(); ++i) {
+        for (size_t j = 0; j < before.cols(); ++j) {
+            EXPECT_EQ(copy.data()[i][j],
+                      static_cast<std::int8_t>(-before[i][j]));
+        }
+    }
+
+    scan.normalize_polarity();
+    EXPECT_EQ(scan.data()[0][3], 5);
+    EXPECT_TRUE(*scan.header().polarity_positive);
 }

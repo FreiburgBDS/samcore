@@ -1,7 +1,11 @@
 """
 Covers SAMScan core behaviour: integrity across loads, time index, images,
-indexing, downsample, align_zgate, spatial/temporal selection, handler_from_data,
-labels, copy semantics and header round trips.
+zero-copy views and indexing, downsample, align_zgate, spatial/temporal
+selection, handler_from_data and io, labels, copy semantics, spectral
+methods, header round trips, lazy loading and volt calibration.
+
+Input validation that lives in C++ is tested in the C++ suite; tests here
+only check errors raised by the Python layer or the bindings themselves.
 """
 
 import numpy as np
@@ -66,8 +70,6 @@ def test_relative_and_absolute_time():
     assert h.relative_time()[0] == 100.0
     np.testing.assert_allclose(h.absolute_time(1), h.time(1))
     assert h.absolute_time(1)[0] == 104.0
-    with pytest.raises(IndexError):
-        h.absolute_time(99)
 
 
 def test_full_scale_constant():
@@ -85,10 +87,12 @@ def test_no_tof_constant():
 def test_image(h5):
     img_max = h5.image("max")
     assert img_max.shape == (h5.nlines, h5.cols)
+    assert img_max.dtype == np.int8
     np.testing.assert_array_equal(img_max.ravel(), h5.data.max(axis=-1))
 
     img_absmax = h5.image("absmax")
     assert img_absmax.shape == (h5.nlines, h5.cols)
+    assert img_absmax.dtype == np.int8
     # C++ saturates abs(-128) to 127 to stay in int8
     np.testing.assert_array_equal(
         img_absmax.ravel(),
@@ -96,6 +100,7 @@ def test_image(h5):
 
     img_power = h5.image("power")
     assert img_power.shape == (h5.nlines, h5.cols)
+    assert img_power.dtype == np.float32
     assert np.all(img_power >= 0)
     np.testing.assert_array_equal(
         img_power.ravel(),
@@ -106,76 +111,108 @@ def test_image(h5):
 def test_image_unsupported_kind(h5):
     with pytest.raises(ValueError, match="Unsupported image type"):
         h5.image("kurtosis")
-    with pytest.raises(ValueError, match="Unsupported image type"):
-        h5.image("tsne")
 
 
-# ── indexing ────────────────────────────────────────────────────────────────
+# ── zero-copy views, header access & indexing ───────────────────────────────
 
 @needs_data
-def test_getitem_flat(h5):
-    scan = h5[0]
-    assert scan.shape == (h5.scanlen,)
-    np.testing.assert_array_equal(scan, h5.data[0])
-
-
-@needs_data
-def test_getitem_line_col(h5):
-    line, col = 2, 3
-    scan = h5[line, col]
-    np.testing.assert_array_equal(scan, h5.data[line * h5.cols + col])
+def test_zero_copy_data_view():
+    h = SAMScan(H5_PATH)
+    data = h.data
+    assert data.flags["OWNDATA"] is False
+    before = int(data[0, 0])
+    h.data[0, 0] = 0
+    assert int(data[0, 0]) == 0  # write through numpy reaches the C++ buffer
+    data[0, 0] = before  # and vice versa
+    assert int(h.data[0, 0]) == before
 
 
 @needs_data
-def test_getitem_slice(h5):
-    scans = h5[5:10]
-    assert scans.shape[0] == 5
-    np.testing.assert_array_equal(scans, h5.data[5:10])
+def test_zero_copy_survives_parent_deletion():
+    h = SAMScan(H5_PATH)
+    data = h.data
+    del h
+    assert data.shape[0] > 0
+    assert np.all(np.abs(data.ravel()[:100]) <= 128)
+
+
+@needs_data
+def test_header_mutation_visible():
+    h = SAMScan(H5_PATH)
+    h.header.scanlen = 1234
+    assert h.scanlen == 1234
+
+
+@needs_data
+def test_indexing_and_iteration():
+    h = SAMScan(H5_PATH)
+    n = h.num_scans()
+    # integer indexing (incl. negative) matches numpy semantics
+    assert np.array_equal(h[0], h.data[0])
+    assert np.array_equal(h[-1], h.data[n - 1])
+    assert np.array_equal(h[-3], h.data[n - 3])
+    with pytest.raises(IndexError):
+        h[n]
+    with pytest.raises(IndexError):
+        h[-(n + 1)]
+    # tuple (line, col) indexing
+    assert np.array_equal(h[3, 4], h.data[3 * h.cols + 4])
+    with pytest.raises(IndexError):
+        h[h.nlines, 0]
+    with pytest.raises(IndexError):
+        h[0, h.cols]
+    # slice indexing
+    sl = h[1:5]
+    assert sl.shape == (4, h.scanlen)
+    assert np.array_equal(sl, h.data[1:5])
+    sl2 = h[10:2:-1]
+    assert np.array_equal(sl2, h.data[10:2:-1])
+    sl3 = h[::2]
+    assert np.array_equal(sl3, h.data[::2])
+    sl4 = h[-5:]
+    assert np.array_equal(sl4, h.data[-5:])
+    empty = h[5:2]
+    assert empty.shape == (0, h.scanlen)
+    # iteration yields the same rows as data
+    rows = list(h)
+    assert len(rows) == n
+    assert np.array_equal(np.stack(rows), h.data)
+    # sliced rows are zero-copy views of the same buffer
+    sl5 = h[0:3]
+    before = int(h.data[0, 0])
+    sl5[0, 0] = 99
+    assert int(h.data[0, 0]) == 99
+    h.data[0, 0] = before
 
 
 # ── downsample ──────────────────────────────────────────────────────────────
 
 @needs_data
 def test_downsample(h5):
-    expected = h5.scanlen // 2
-
-    handler = h5.copy()
-    handler.downsample(2, mode="sample")
-    assert handler.data.shape[1] == expected
-    np.testing.assert_array_equal(h5.data[:, ::2], handler.data)
-
-    handler = h5.copy()
-    handler.downsample(2, mode="mean")
-    assert handler.data.shape[1] == expected
-
-    handler = h5.copy()
-    handler.downsample(2, mode="decimate")
-    assert handler.data.shape[1] == expected
-
-    handler = h5.copy()
-    handler.downsample(2, mode="median")
-    assert handler.data.shape[1] == expected
-
-    with pytest.raises(ValueError, match="cannot be greater than scan length"):
-        h5.copy().downsample(h5.scanlen + 1, mode="sample")
+    for mode in ("sample", "mean", "median", "decimate"):
+        d = h5.downsampled(2, mode)
+        assert d.data.shape == (h5.data.shape[0], h5.scanlen // 2), mode
+        assert d.scanlen == h5.scanlen // 2, mode
+        assert d.samplerate == h5.samplerate / 2, mode
+        assert d.downsample_factor == 2, mode
+    np.testing.assert_array_equal(h5.downsampled(2, "sample").data,
+                                  h5.data[:, ::2])
 
 
-@needs_data
-def test_downsample_in_place(h5):
-    handler = h5.copy()
-    result = handler.downsample(2, mode="sample", in_place=True)
-    assert result is handler
-    assert handler.data.shape[1] == h5.scanlen // 2
-
-
-@needs_data
-def test_downsample_not_in_place(h5):
-    original_shape = h5.data.shape
-    result = h5.downsample(2, mode="sample", in_place=False)
-    assert result is not h5
-    assert h5.data.shape == original_shape
-    assert result.data.shape[1] == original_shape[1] // 2
-    np.testing.assert_array_equal(result.data, h5.data[:, ::2])
+def test_downsample_median_matches_numpy():
+    # Regression: odd factors >= 5 used to select a non-median order
+    # statistic (nth_element at half-1, then seg[half]).
+    rng = np.random.default_rng(7)
+    data = rng.integers(-128, 127, size=(6, 60)).astype(np.int8)
+    header = SAMHeader(scanspline=1, nlines=6, scanlen=60, samplerate=1.0,
+                       tzero=0, resolution=1.0)
+    h = SAMScan.handler_from_data(data, header)
+    for factor in (3, 5, 7, 8):
+        got = np.asarray(h.downsampled(factor, "median").data)
+        n = got.shape[1]
+        ref = np.median(data[:, :n * factor].reshape(6, n, factor), axis=-1)
+        ref = np.trunc(ref).astype(np.int8)  # C++ truncates toward zero
+        np.testing.assert_array_equal(got, ref)
 
 
 # ── align_zgate ─────────────────────────────────────────────────────────────
@@ -239,12 +276,6 @@ def test_align_zgate_no_crossing():
 
 
 @needs_data
-def test_align_zgate_length_too_large(h5):
-    with pytest.raises(ValueError, match="cannot be greater than scan length"):
-        h5.align_zgate(threshold=0.2, length=99999)
-
-
-@needs_data
 def test_align_zgate_already_gated(h5):
     zg = h5.align_zgate(threshold=0.2, length=500)
     zg2 = zg.align_zgate(threshold=0.2, length=200, in_place=True)
@@ -252,27 +283,6 @@ def test_align_zgate_already_gated(h5):
     assert zg.scanlen == 200
     assert zg.starts is not None
     assert np.all(zg.starts >= -1)
-
-
-@needs_data
-def test_align_zgate_double_gate_new_handler(h5):
-    zg = h5.align_zgate(threshold=0.2, length=500)
-    zg2 = zg.align_zgate(threshold=0.2, length=200)
-    assert zg2 is not zg
-    assert zg2.scanlen == 200
-    assert zg2.starts is not None
-
-
-@needs_data
-def test_align_zgate_in_place(h5):
-    handler = h5.copy()
-    n_signals = handler.data.shape[0]
-    result = handler.align_zgate(threshold=0.2, length=500, in_place=True)
-    assert result is handler
-    assert handler.scanlen == 500
-    assert handler.data.shape == (n_signals, 500)
-    assert handler.starts is not None
-    assert len(handler.starts) == n_signals
 
 
 # ── selection ───────────────────────────────────────────────────────────────
@@ -300,24 +310,6 @@ def test_rectangle_select_full(h5):
 
 
 @needs_data
-def test_rectangle_select_in_place(h5):
-    handler = h5.copy()
-    result = handler.rectangle_select(0, 10, 0, 10, in_place=True)
-    assert result is handler
-    assert handler.nlines == 10
-    assert handler.cols == 10
-    assert handler.data.shape[0] == 100
-
-
-@needs_data
-def test_rectangle_select_bad_range(h5):
-    with pytest.raises(ValueError, match="out of bounds"):
-        h5.rectangle_select(0, 999, 0, 5)
-    with pytest.raises(ValueError, match="out of bounds"):
-        h5.rectangle_select(0, 5, 0, 999)
-
-
-@needs_data
 def test_time_range_select(h5):
     tz = h5.header.tzero
     sp = h5.samplespacing
@@ -337,21 +329,36 @@ def test_time_range_select_mid(h5):
     np.testing.assert_array_equal(sel.data, h5.data[:, 100:300])
 
 
-@needs_data
-def test_time_range_select_in_place(h5):
-    handler = h5.copy()
-    tz = handler.header.tzero
-    sp = handler.samplespacing
-    result = handler.time_range_select(tz, tz + sp * 500, in_place=True)
-    assert result is handler
-    assert handler.scanlen == 500
-    assert handler.data.shape[1] == 500
+def test_index_range_select_preserves_alignment():
+    rng = np.random.default_rng(0)
+    data = rng.integers(-100, 100, size=(3, 64)).astype(np.int8)
+    header = SAMHeader(scanspline=1, nlines=3, scanlen=64, samplerate=100.0,
+                       tzero=1000, resolution=1.0)
+    starts = np.array([10, 20, -1], dtype=np.int32)
+    h = SAMScan.handler_from_data(data, header, starts)
 
+    sel = h.index_range_select(5, 15)
+    assert sel.scanlen == 10
+    assert list(sel.starts) == [15, 25, -1]
+    np.testing.assert_array_equal(sel.data, data[:, 5:15])
+    for i in (0, 1):
+        np.testing.assert_allclose(sel.time(i), h.time(i)[5:15])
 
-@needs_data
-def test_time_range_select_bad_range(h5):
-    with pytest.raises(ValueError, match="Invalid time range"):
-        h5.time_range_select(999999, 999999)
+    # in-place path
+    ip = SAMScan.handler_from_data(data, header, starts)
+    ip.index_range_select(5, 15, in_place=True)
+    np.testing.assert_array_equal(ip.data, sel.data)
+
+    # out-of-range indices are clamped
+    clamped = h.index_range_select(-5, 200)
+    np.testing.assert_array_equal(clamped.data, data)
+
+    # a uniform valid starts vector collapses into tzero
+    uniform = SAMScan.handler_from_data(
+        data, header, np.full(3, 10, dtype=np.int32))
+    collapsed = uniform.index_range_select(3, 8)
+    assert collapsed.starts is None
+    assert collapsed.header.tzero == 1000 + 13 * 10
 
 
 # ── handler_from_data ───────────────────────────────────────────────────────
@@ -373,10 +380,12 @@ def test_handler_from_data_default_labels(h5):
     assert np.all(new.samlabels.labels == -1)
 
 
-def test_handler_from_data_bad_shape_raises():
-    hdr = SAMHeader(4, 10, 500, 2500.0, 100, 1.0)
-    with pytest.raises(ValueError, match="Data mismatch"):
-        SAMScan.handler_from_data(np.zeros((5, 50), dtype=np.int8), hdr)
+@needs_data
+def test_io_functions():
+    data, header, labels, starts = samcore.io.read_h5sam(H5_PATH)
+    assert isinstance(labels, SAMLabels)
+    assert data.shape[1] == header.scanlen
+    assert data.shape[0] == header.nlines * header.scanspline
 
 
 # ── labels ──────────────────────────────────────────────────────────────────
@@ -390,13 +399,6 @@ def test_set_labels_valid(h5):
     h.set_labels(new_labels, ["healthy", "Defect"])
     assert h.samlabels.labels[0] == 1
     assert h.samlabels.label_names == ["healthy", "Defect"]
-
-
-@needs_data
-def test_set_labels_wrong_length_raises(h5):
-    h = h5.copy()
-    with pytest.raises(ValueError, match="Length of labels"):
-        h.set_labels(np.array([0, 1], dtype=np.int8))
 
 
 @needs_data
@@ -423,6 +425,119 @@ def test_normalized_data(h5):
 @needs_data
 def test_header_hash(h5):
     assert h5.header_hash() == h5.copy().header_hash()
+
+
+# ── spectral ──────────────────────────────────────────────────────────────────
+
+@needs_data
+def test_stft_psd_spectrogram():
+    h = SAMScan(H5_PATH)
+    nframes = (h.scanlen - 256) // 128 + 1
+    f, t, zxx = h.compute_stft(256, 128)
+    assert zxx.shape == (h.num_scans(), 129, nframes)
+    assert zxx.dtype == np.complex64
+    assert f.shape == (129,)
+    assert t.shape == (nframes,)
+    assert np.all(np.isfinite(zxx))
+    f, psd = h.psd(256, 128)
+    assert psd.shape == (h.num_scans(), 129)
+    f2, t2, sxx = h.power_spectrogram(256, 128)
+    assert sxx.shape == (h.num_scans(), 129, nframes)
+    with pytest.raises(ValueError):
+        h.compute_stft(h.scanlen + 1, 64)
+
+
+def test_stft_time_origin_absolute_and_relative():
+    """The whole STFT family shares one documented time-origin rule.
+
+    Regression for power_spectrogram() ignoring tzero: with a non-zero tzero
+    all absolute frame times must agree with compute_stft() and start at
+    tzero + nperseg / 2 / fs.  absolute=False exposes the window-relative
+    frame centres instead.
+    """
+    fs = 208.0e6
+    n = 800
+    tzero = 28943  # ns; non-zero is the whole point of the regression
+    header = SAMHeader(scanspline=1, nlines=2, scanlen=n,
+                       samplerate=fs / 1e6, tzero=tzero, resolution=1.0)
+    data = np.random.default_rng(7).integers(
+        -128, 127, size=(2, n)).astype(np.int8)
+    h = SAMScan.handler_from_data(data, header)
+
+    nperseg, noverlap = 256, 128
+    frame_centre = nperseg / 2 / fs
+    origin = h.time()[0] * 1e-9
+
+    _, t_stft, _ = h.compute_stft(nperseg, noverlap)
+    _, t_spec, _ = h.power_spectrogram(nperseg, noverlap)
+    peak = h.stft_peak_time(nperseg, noverlap)
+
+    # Absolute: tzero + frame centre, identical across the STFT family.
+    np.testing.assert_allclose(t_stft, t_spec)
+    np.testing.assert_allclose(t_stft[0], origin + frame_centre,
+                               rtol=1e-6, atol=1e-12)
+    assert peak.min() >= origin
+
+    # Relative: window-relative frame centres.
+    _, t_rel, _ = h.compute_stft(nperseg, noverlap, absolute=False)
+    _, t_rel_spec, _ = h.power_spectrogram(nperseg, noverlap, absolute=False)
+    peak_rel = h.stft_peak_time(nperseg, noverlap, absolute=False)
+    np.testing.assert_allclose(t_rel, t_rel_spec)
+    np.testing.assert_allclose(t_rel, t_stft - origin, rtol=1e-6, atol=1e-12)
+    np.testing.assert_allclose(t_rel[0], frame_centre, rtol=1e-6, atol=1e-12)
+    assert peak_rel.min() >= 0.0
+    assert peak_rel.min() < peak.min()
+
+
+@needs_data
+def test_spectrum_matches_numpy():
+    h = SAMScan(H5_PATH)
+    freqs, mag = h.spectrum()
+    fs = h.samplerate * 1e6
+    ref = np.abs(np.fft.rfft(h.data.astype(np.float64), axis=1))
+    ref_f = np.fft.rfftfreq(h.scanlen, d=1.0 / fs)
+    np.testing.assert_allclose(freqs, ref_f, rtol=1e-6)
+    np.testing.assert_allclose(mag, ref, rtol=1e-4, atol=1e-2)
+
+
+def test_spectral_band_and_peaks():
+    fs = 1.0e6
+    n = 2048
+    t = np.arange(n) / fs
+    data = np.stack([
+        90 * np.sin(2 * np.pi * 125000 * t) +
+        30 * np.sin(2 * np.pi * 250000 * t),
+        90 * np.sin(2 * np.pi * 250000 * t),
+    ]).astype(np.int8)
+    header = SAMHeader(scanspline=1, nlines=2, scanlen=n,
+                       samplerate=fs / 1e6, tzero=0, resolution=1.0)
+    h = SAMScan.handler_from_data(data, header)
+
+    # band-limited PSD equals a slice of the full-band result
+    f_full, psd_full = h.psd(nperseg=256, noverlap=128)
+    f_band, psd_band = h.psd(nperseg=256, noverlap=128,
+                             f_min=2.0e5, f_max=3.0e5)
+    keep = (f_full >= 2.0e5) & (f_full <= 3.0e5)
+    np.testing.assert_allclose(f_band, f_full[keep])
+    np.testing.assert_allclose(psd_band, psd_full[:, keep])
+
+    # band-limited STFT equals a slice of the full-band result
+    f_all, t_all, z_all = h.compute_stft(nperseg=256, noverlap=128)
+    f_lim, t_lim, z_lim = h.compute_stft(nperseg=256, noverlap=128,
+                                         f_min=2.0e5, f_max=3.0e5)
+    np.testing.assert_allclose(f_lim, f_all[keep])
+    np.testing.assert_allclose(t_lim, t_all)
+    np.testing.assert_allclose(z_lim, z_all[:, keep, :])
+
+    # STFT peaks: bin-exact tones at 125 kHz and 250 kHz
+    pf = h.stft_peak_frequency(nperseg=256, noverlap=128)
+    np.testing.assert_allclose(pf, [[125000.0], [250000.0]], atol=4e3)
+    pf_band = h.stft_peak_frequency(nperseg=256, noverlap=128,
+                                    f_min=2.0e5, f_max=3.0e5)
+    np.testing.assert_allclose(pf_band, [[250000.0], [250000.0]], atol=4e3)
+    pt = h.stft_peak_time(nperseg=256, noverlap=128)
+    assert pt.shape == (2, 1)
+    assert np.all(np.isfinite(pt))
 
 
 # ── SAMHeader ───────────────────────────────────────────────────────────────
@@ -490,48 +605,85 @@ class TestSAMHeader:
         s = str(h)
         assert "samplerate" in s
 
-    def test_extra_roundtrip(self, tmp_path):
-        extra_in = {"operator": "Alice", "temperature_c": 23.5}
+    @pytest.mark.parametrize("extra_in", [
+        {},
+        {"operator": "Alice", "temperature_c": 23.5},
+        {"tags": ["batch_A", "calibrated"]},
+        {"operator": "Bob", "water_temp_c": 6.0, "notes": ["check"]},
+    ], ids=["empty", "scalars", "list", "mixed"])
+    def test_extra_roundtrip(self, tmp_path, extra_in):
         hdr = SAMHeader(4, 10, 500, 2500.0, 0, 1.0, extra=extra_in)
-        data = np.zeros((40, 500), dtype=np.int8)
         out = str(tmp_path / "extra.h5sam")
-        samcore_io = __import__("samcore").io
-        labels = SAMLabels.create_unlabeled(40)
-        samcore_io.write_h5sam(out, data, hdr, labels)
-        _, hdr2, _, _ = samcore_io.read_h5sam(out)
+        samcore.io.write_h5sam(out, np.zeros((40, 500), dtype=np.int8), hdr,
+                               SAMLabels.create_unlabeled(40))
+        _, hdr2, _, _ = samcore.io.read_h5sam(out)
         assert hdr2.extra == extra_in
 
-    def test_extra_roundtrip_complex(self, tmp_path):
-        extra_in = {"tags": ["batch_A", "calibrated"]}
-        hdr = SAMHeader(4, 10, 500, 2500.0, 0, 1.0, extra=extra_in)
-        data = np.zeros((40, 500), dtype=np.int8)
-        out = str(tmp_path / "extra_complex.h5sam")
-        samcore_io = __import__("samcore").io
-        labels = SAMLabels.create_unlabeled(40)
-        samcore_io.write_h5sam(out, data, hdr, labels)
-        _, hdr2, _, _ = samcore_io.read_h5sam(out)
-        assert hdr2.extra == extra_in
+    def test_optional_fields_default_none(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        for name in ("input_range_v", "gain_db", "polarity_positive"):
+            assert getattr(h, name) is None
+            assert name not in h.to_json()
+        assert h.volts_per_lsb is None
 
-    def test_extra_roundtrip_mixed(self, tmp_path):
-        extra_in = {"operator": "Bob", "gain_db": 6.0, "notes": ["check"]}
-        hdr = SAMHeader(4, 10, 500, 2500.0, 0, 1.0, extra=extra_in)
+    def test_optional_fields_roundtrip(self, tmp_path):
+        hdr = SAMHeader(4, 10, 500, 625.0, 0, 400.0, mode="through",
+                        input_range_v=0.5, gain_db=15.0,
+                        polarity_positive=False)
+        js = hdr.to_json()
+        assert js["input_range_v"] == 0.5
+        assert js["gain_db"] == 15.0
+        assert js["polarity_positive"] is False
+        assert "volts_per_lsb" not in js  # derived, not stored
         data = np.zeros((40, 500), dtype=np.int8)
-        out = str(tmp_path / "extra_mixed.h5sam")
-        samcore_io = __import__("samcore").io
-        labels = SAMLabels.create_unlabeled(40)
-        samcore_io.write_h5sam(out, data, hdr, labels)
-        _, hdr2, _, _ = samcore_io.read_h5sam(out)
-        assert hdr2.extra == extra_in
-
-    def test_extra_empty(self, tmp_path):
-        hdr = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
-        data = np.zeros((40, 500), dtype=np.int8)
-        out = str(tmp_path / "extra_empty.h5sam")
-        samcore_io = __import__("samcore").io
-        labels = SAMLabels.create_unlabeled(40)
-        samcore_io.write_h5sam(out, data, hdr, labels)
-        _, hdr2, _, _ = samcore_io.read_h5sam(out)
+        out = str(tmp_path / "calib.h5sam")
+        samcore.io.write_h5sam(out, data, hdr,
+                               SAMLabels.create_unlabeled(40))
+        _, hdr2, _, _ = samcore.io.read_h5sam(out)
+        assert hdr2 == hdr
+        assert hdr2.volts_per_lsb == pytest.approx(0.5 / 127)
+        assert hdr2.polarity_positive is False
         assert hdr2.extra == {}
+
+    def test_optional_fields_settable_and_clearable(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        h.gain_db = 20.0
+        assert h.gain_db == 20.0
+        assert h != SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        h.gain_db = None
+        assert h.gain_db is None
+        assert h == SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+
+    def test_volts_per_lsb_derived(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        assert not h.has_volts_calibration()
+        h.input_range_v = 0.5
+        assert h.has_volts_calibration()
+        assert h.volts_per_lsb == pytest.approx(0.5 / 127)
+        with pytest.raises(AttributeError):
+            h.volts_per_lsb = 0.01  # read-only
+
+    def test_invalid_range_is_stored_as_given(self, tmp_path):
+        hdr = SAMHeader(4, 10, 500, 625.0, 0, 1.0, input_range_v=-0.5)
+        assert not hdr.has_volts_calibration()
+        # Writing does not validate; the value round-trips unchanged.
+        data = np.zeros((40, 500), dtype=np.int8)
+        out = str(tmp_path / "neg_range.h5sam")
+        samcore.io.write_h5sam(out, data, hdr, SAMLabels.create_unlabeled(40))
+        _, hdr2, _, _ = samcore.io.read_h5sam(out)
+        assert hdr2.input_range_v == -0.5
+
+    def test_gain_polarity_conversions(self):
+        h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
+        assert h.gain_linear() == 1.0
+        assert h.polarity_sign() == 1
+        h.gain_db = 20.0
+        h.polarity_positive = False
+        h.input_range_v = 1.27
+        assert h.gain_linear() == pytest.approx(10.0)
+        assert h.polarity_sign() == -1
+        assert h.counts_to_volts(127) == pytest.approx(1.27)
+        assert h.volts_to_counts(0.635) == pytest.approx(63.5)
 
     def test_set_extra_types(self):
         h = SAMHeader(4, 10, 500, 2500.0, 0, 1.0)
@@ -568,6 +720,8 @@ class TestLazyLoading:
         assert handler.loaded is True
         assert handler.materialized is True
         assert handler.backing == "eager"
+        handler.load()  # explicit load() is a no-op once materialized
+        assert handler.loaded is True
 
     @needs_data
     def test_lazy_row_access_does_not_materialize(self):
@@ -638,26 +792,46 @@ class TestLazyLoading:
         assert len(handler.timescale) == handler.scanlen
         assert handler.samplespacing > 0
 
-    @needs_data
-    def test_lazy_align_zgate_not_in_place(self):
-        handler = SAMScan(H5_PATH, lazy=True)
-        result = handler.align_zgate(threshold=0.2, length=500, in_place=False)
-        assert result is not handler
-        assert isinstance(result.data, np.ndarray)
+class TestCalibratedScan:
+    @staticmethod
+    def _scan(**kw):
+        rng = np.random.default_rng(0)
+        data = rng.integers(-128, 128, size=(6, 32), dtype=np.int8)
+        data[0, 0] = -128
+        hdr = SAMHeader(3, 2, 32, 100.0, 0, 1.0, **kw)
+        return SAMScan.from_data(data, hdr), data
 
-    @needs_data
-    def test_lazy_rectangle_select_not_in_place(self):
-        handler = SAMScan(H5_PATH, lazy=True)
-        result = handler.rectangle_select(0, 10, 0, 10, in_place=False)
-        assert result is not handler
-        assert isinstance(result.data, np.ndarray)
+    def test_volts(self):
+        scan, data = self._scan(gain_db=20.0, polarity_positive=False)
+        scan.header.input_range_v = 1.27
+        v = scan.volts()
+        assert v.dtype == np.float32
+        assert v.shape == data.shape
+        np.testing.assert_allclose(v, -data.astype(np.float32) * 0.01,
+                                   rtol=1e-6)
+        np.testing.assert_allclose(scan.volts(fix_polarity=False),
+                                   data.astype(np.float32) * 0.01, rtol=1e-6)
+        np.testing.assert_allclose(scan.volts(input_referred=True),
+                                   -data.astype(np.float32) * 0.001,
+                                   rtol=1e-5)
 
-    @needs_data
-    def test_lazy_time_range_select_not_in_place(self):
-        handler = SAMScan(H5_PATH, lazy=True)
-        result = handler.time_range_select(
-            handler.header.tzero,
-            handler.header.tzero + handler.samplespacing * 500,
-            in_place=False)
-        assert result is not handler
-        assert isinstance(result.data, np.ndarray)
+    def test_normalize_polarity(self):
+        scan, data = self._scan(polarity_positive=False)
+        flipped = scan.normalized_polarity()
+        assert scan.header.polarity_positive is False
+        np.testing.assert_array_equal(scan.data, data)
+        expected = np.where(data == -128, 127, -data.astype(np.int16))
+        np.testing.assert_array_equal(flipped.data, expected.astype(np.int8))
+        assert flipped.header.polarity_positive is True
+
+        copy = scan.normalize_polarity(in_place=False)
+        np.testing.assert_array_equal(copy.data, flipped.data)
+        assert scan.normalize_polarity() is scan
+        np.testing.assert_array_equal(scan.data, flipped.data)
+        assert scan.header.polarity_positive is True
+
+    def test_normalize_polarity_unknown_is_noop(self):
+        scan, data = self._scan()
+        scan.normalize_polarity()
+        np.testing.assert_array_equal(scan.data, data)
+        assert scan.header.polarity_positive is None

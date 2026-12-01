@@ -174,36 +174,6 @@ def test_rotate_mirror_roundtrip_edge_shapes() -> None:
                                           h.data)
 
 
-def test_rotate_non_in_place_labels_and_starts() -> None:
-    nlines, cols = 3, 4
-    h = _make_handler(nlines=nlines, cols=cols, scanlen=32)
-    flat = np.arange(nlines * cols)
-    labels_grid = (flat % 3).reshape(nlines, cols)
-    starts_grid = (flat * 2).reshape(nlines, cols)
-    for deg, k in ((90, -1), (180, -2), (270, -3)):
-        r = h.rotate(deg, in_place=False)
-        expected_labels = np.rot90(labels_grid, k)
-        assert tuple(r.shape) == expected_labels.shape
-        np.testing.assert_array_equal(r.samlabels.labels.reshape(r.shape),
-                                      expected_labels)
-        np.testing.assert_array_equal(r.starts.reshape(r.shape),
-                                      np.rot90(starts_grid, k))
-
-
-def test_mirror_non_in_place_labels_and_starts() -> None:
-    nlines, cols = 3, 4
-    h = _make_handler(nlines=nlines, cols=cols, scanlen=32)
-    flat = np.arange(nlines * cols)
-    labels_grid = (flat % 3).reshape(nlines, cols)
-    starts_grid = (flat * 2).reshape(nlines, cols)
-    for ax, axis in (("x", 1), ("y", 0)):
-        r = h.mirror(ax, in_place=False)
-        np.testing.assert_array_equal(r.samlabels.labels.reshape(r.shape),
-                                      np.flip(labels_grid, axis=axis))
-        np.testing.assert_array_equal(r.starts.reshape(r.shape),
-                                      np.flip(starts_grid, axis=axis))
-
-
 def test_rectangle_select_metadata_both_paths() -> None:
     nlines, cols = 3, 4
     idx = [l * cols + c for l in range(2) for c in (1, 2)]
@@ -234,19 +204,34 @@ def test_time_range_select_preserves_starts_both_paths() -> None:
 @needs_data
 class TestLazyInPlaceContract:
     def test_not_in_place_materializes_and_is_independent(self) -> None:
-        ops: List[Tuple[str, Op]] = [
-            ("rotate", lambda h, ip: h.rotate(90, in_place=ip)),
-            ("mirror", lambda h, ip: h.mirror("y", in_place=ip)),
-            ("downsample", lambda h, ip: h.downsample(2, "sample", in_place=ip)),
+        def time_op(h: SAMScan, ip: bool) -> SAMScan:
+            tz = h.header.tzero
+            return h.time_range_select(tz, tz + h.samplespacing * 500,
+                                       in_place=ip)
+
+        # (name, op, whether the copy path goes through copy(), which
+        # materializes the lazy source)
+        ops: List[Tuple[str, Op, bool]] = [
+            ("rotate", lambda h, ip: h.rotate(90, in_place=ip), True),
+            ("mirror", lambda h, ip: h.mirror("y", in_place=ip), True),
+            ("downsample",
+             lambda h, ip: h.downsample(2, "sample", in_place=ip), True),
+            ("align_zgate",
+             lambda h, ip: h.align_zgate(0.2, 500, in_place=ip), True),
+            ("rectangle_select",
+             lambda h, ip: h.rectangle_select(0, 10, 0, 10, in_place=ip),
+             False),
+            ("time_range_select", time_op, False),
         ]
-        for _, op in ops:
+        for name, op, copies_source in ops:
             eager = SAMScan(H5_PATH)
             lazy = SAMScan(H5_PATH, lazy=True)
             r = op(lazy, False)
-            assert r is not lazy
-            assert r.loaded is True
-            assert lazy.loaded is True  # copy() materializes the source
-            assert not np.shares_memory(r.data, lazy.data)
+            assert r is not lazy, name
+            assert r.loaded is True, name
+            if copies_source:
+                assert lazy.loaded is True, name
+            assert not np.shares_memory(r.data, lazy.data), name
             np.testing.assert_array_equal(r.data, op(eager, False).data)
 
     def test_in_place_true_materializes_and_mutates(self) -> None:

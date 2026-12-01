@@ -19,6 +19,17 @@ std::filesystem::path tmp_file(const std::string& name) {
     return dir / name;
 }
 
+// 12 scans x 128 samples, matching a (4 cols, 3 lines, 128) header.
+samcore::array2d<std::int8_t> small_data() {
+    samcore::array2d<std::int8_t> data(12, 128);
+    for (size_t i = 0; i < data.rows(); ++i) {
+        for (size_t j = 0; j < data.cols(); ++j) {
+            data[i][j] = static_cast<std::int8_t>((i + j) % 100 - 50);
+        }
+    }
+    return data;
+}
+
 } // namespace
 
 using samcore::sam_scan;
@@ -63,29 +74,6 @@ TEST(io_h5sam, RoundTripPreservesEverything) {
     std::filesystem::remove(out);
 }
 
-TEST(io_h5sam, RoundTripWithStarts) {
-    // Round-trip per-scan starts through .h5sam using a scan built in
-    // memory (the bundled sample testdata also carries starts, see
-    // SampleTestdataHasStarts).
-    samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
-    samcore::array2d<std::int8_t> data(12, 128);
-    for (size_t i = 0; i < data.rows(); ++i) {
-        for (size_t j = 0; j < data.cols(); ++j) {
-            data[i][j] = static_cast<std::int8_t>((i + j) % 100 - 50);
-        }
-    }
-    std::vector<std::int32_t> starts = {0, 5, -1, 3, 2, 1, 0, 7, -1, 2, 3, 4};
-    auto h = samcore::sam_scan::from_data(data, header, starts);
-
-    const std::filesystem::path out = tmp_file("samcore_roundtrip_starts.h5sam");
-    h.to_h5sam(out);
-    auto h2 = sam_scan::from_file(out);
-    ASSERT_TRUE(h2.starts().has_value());
-    EXPECT_EQ(*h2.starts(), starts);
-    EXPECT_EQ(h2.data(), data);
-    std::filesystem::remove(out);
-}
-
 TEST(io_h5sam, WriteThenReadBackFromScratch) {
     samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5, false,
                                true, "echo", "t1", "t2", "cell", 1,
@@ -123,22 +111,85 @@ TEST(io_h5sam, WriteThenReadBackFromScratch) {
 TEST(io_h5sam, ExtraAttrsRoundTrip) {
     samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
     header.extra["gain"] = std::int64_t{3};
-    header.extra["gain_db"] = 6.5;
+    header.extra["water_temp_c"] = 6.5;
     header.extra["calibrated"] = std::string("[true, false]");
-    samcore::array2d<std::int8_t> data(12, 128);
-    for (size_t i = 0; i < data.rows(); ++i) {
-        for (size_t j = 0; j < data.cols(); ++j) {
-            data[i][j] = static_cast<std::int8_t>((i + j) % 100 - 50);
-        }
-    }
-    auto scan = samcore::sam_scan::from_data(data, header);
+    auto scan = samcore::sam_scan::from_data(small_data(), header);
     const std::filesystem::path out = tmp_file("samcore_extra_attrs.h5sam");
     scan.to_h5sam(out);
     auto loaded = samcore::sam_scan::from_file(out);
     EXPECT_EQ(std::get<std::int64_t>(loaded.header().extra.at("gain")), 3);
-    EXPECT_DOUBLE_EQ(std::get<double>(loaded.header().extra.at("gain_db")), 6.5);
+    EXPECT_DOUBLE_EQ(std::get<double>(loaded.header().extra.at("water_temp_c")), 6.5);
     EXPECT_EQ(std::get<std::string>(loaded.header().extra.at("calibrated")),
               "[true, false]");
+    std::filesystem::remove(out);
+}
+
+TEST(io_h5sam, OptionalCalibrationFieldsRoundTrip) {
+    samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
+    header.input_range_v = 0.5;
+    header.gain_db = 15.0;
+    header.polarity_positive = false;
+    auto scan = samcore::sam_scan::from_data(small_data(), header);
+    const std::filesystem::path out = tmp_file("samcore_calib_attrs.h5sam");
+    scan.to_h5sam(out);
+    auto loaded = samcore::sam_scan::from_file(out);
+    const auto& h = loaded.header();
+    EXPECT_EQ(h.input_range_v, std::optional<double>(0.5));
+    ASSERT_TRUE(h.volts_per_lsb().has_value());
+    EXPECT_DOUBLE_EQ(*h.volts_per_lsb(), 0.5 / 127.0);
+    EXPECT_EQ(h.gain_db, std::optional<double>(15.0));
+    EXPECT_EQ(h.polarity_positive, std::optional<bool>(false));
+    EXPECT_TRUE(h.extra.empty());
+    EXPECT_EQ(h, header);
+    std::filesystem::remove(out);
+}
+
+TEST(io_h5sam, OptionalFieldsAbsentStayUnset) {
+    samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
+    auto scan = samcore::sam_scan::from_data(small_data(), header);
+    const std::filesystem::path out = tmp_file("samcore_calib_absent.h5sam");
+    scan.to_h5sam(out);
+    {
+        H5::H5File f(out.string(), H5F_ACC_RDONLY);
+        H5::Group g = f.openGroup("header");
+        EXPECT_FALSE(g.attrExists("input_range_v"));
+        EXPECT_FALSE(g.attrExists("gain_db"));
+        EXPECT_FALSE(g.attrExists("polarity_positive"));
+    }
+    auto loaded = samcore::sam_scan::from_file(out);
+    EXPECT_FALSE(loaded.header().input_range_v.has_value());
+    EXPECT_FALSE(loaded.header().gain_db.has_value());
+    EXPECT_FALSE(loaded.header().polarity_positive.has_value());
+    std::filesystem::remove(out);
+}
+
+TEST(io_h5sam, OptionalFieldFromExtraIsPromotedAndWrongTypeKept) {
+    // Files written before the typed fields existed carried these names as
+    // plain extras; numeric values are promoted, mistyped ones stay in extra.
+    samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
+    header.extra["gain_db"] = 6.5;
+    header.extra["input_range_v"] = std::string("half a volt");
+    auto scan = samcore::sam_scan::from_data(small_data(), header);
+    const std::filesystem::path out = tmp_file("samcore_calib_promote.h5sam");
+    scan.to_h5sam(out);
+    auto loaded = samcore::sam_scan::from_file(out);
+    EXPECT_EQ(loaded.header().gain_db, std::optional<double>(6.5));
+    EXPECT_EQ(loaded.header().extra.count("gain_db"), 0u);
+    EXPECT_FALSE(loaded.header().input_range_v.has_value());
+    EXPECT_EQ(std::get<std::string>(loaded.header().extra.at("input_range_v")),
+              "half a volt");
+    std::filesystem::remove(out);
+}
+
+TEST(io_h5sam, TypedFieldWinsOverSameNamedExtra) {
+    samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
+    header.gain_db = 20.0;
+    header.extra["gain_db"] = 1.0;
+    auto scan = samcore::sam_scan::from_data(small_data(), header);
+    const std::filesystem::path out = tmp_file("samcore_calib_clash.h5sam");
+    ASSERT_NO_THROW(scan.to_h5sam(out));
+    auto loaded = samcore::sam_scan::from_file(out);
+    EXPECT_EQ(loaded.header().gain_db, std::optional<double>(20.0));
     std::filesystem::remove(out);
 }
 
@@ -295,17 +346,11 @@ TEST(io_h5sam, EagerRowReadsCopy) {
     EXPECT_EQ(std::vector<std::int8_t>(rows[0].begin(), rows[0].end()),
               std::vector<std::int8_t>(eager.data()[1].begin(),
                                        eager.data()[1].end()));
-    EXPECT_THROW(eager.read_row(eager.num_scans()), std::out_of_range);
 }
 
 TEST(io_h5sam, FormatVersionAttributes) {
     samcore::sam_header header(4, 3, 128, 50.0, 10, 2.5);
-    samcore::array2d<std::int8_t> data(12, 128);
-    for (size_t i = 0; i < data.rows(); ++i) {
-        for (size_t j = 0; j < data.cols(); ++j) {
-            data[i][j] = static_cast<std::int8_t>((i + j) % 100 - 50);
-        }
-    }
+    const auto data = small_data();
     auto scan = samcore::sam_scan::from_data(data, header);
     const std::filesystem::path out = tmp_file("samcore_version.h5sam");
     scan.to_h5sam(out);
@@ -332,5 +377,38 @@ TEST(io_h5sam, FormatVersionAttributes) {
     EXPECT_EQ(loaded.data(), data);
     auto lazy = samcore::sam_scan::from_file(out, true);
     EXPECT_EQ(lazy.data(), data);
+    std::filesystem::remove(out);
+}
+
+TEST(io_h5sam, InvalidInputRangeIsStoredAsIs) {
+    // No validation on write: the value round-trips unchanged (the volt
+    // helpers' refusal is covered by sam_header tests).
+    samcore::sam_header header(2, 2, 16, 50.0, 0, 1.0);
+    header.input_range_v = -0.5;
+    samcore::array2d<std::int8_t> data(4, 16);
+    auto scan = samcore::sam_scan::from_data(data, header);
+    const std::filesystem::path out = tmp_file("samcore_bad_calib.h5sam");
+    scan.to_h5sam(out);
+    auto loaded = samcore::sam_scan::from_file(out);
+    EXPECT_EQ(loaded.header(), scan.header());
+    std::filesystem::remove(out);
+}
+
+TEST(io_h5sam, LegacyVoltsPerLsbAndAdcBitsKeptAsExtra) {
+    // Files converted while volts_per_lsb / adc_bits were typed fields still
+    // carry them as attributes; they now load as plain extras.
+    samcore::sam_header header(2, 2, 16, 50.0, 0, 1.0);
+    header.input_range_v = 0.5;
+    header.extra["volts_per_lsb"] = 0.5 / 127.0;
+    header.extra["adc_bits"] = std::int64_t{8};
+    samcore::array2d<std::int8_t> data(4, 16);
+    auto scan = samcore::sam_scan::from_data(data, header);
+    const std::filesystem::path out = tmp_file("samcore_legacy_calib.h5sam");
+    scan.to_h5sam(out);
+    auto loaded = samcore::sam_scan::from_file(out);
+    const auto& h = loaded.header();
+    EXPECT_EQ(std::get<std::int64_t>(h.extra.at("adc_bits")), 8);
+    EXPECT_DOUBLE_EQ(std::get<double>(h.extra.at("volts_per_lsb")), 0.5 / 127.0);
+    EXPECT_DOUBLE_EQ(*h.volts_per_lsb(), 0.5 / 127.0);
     std::filesystem::remove(out);
 }

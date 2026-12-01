@@ -22,8 +22,10 @@ target_compile_definitions(samcore_tests PRIVATE
 
 gtest_discover_tests(samcore_tests)
 
-# Run the full suite again single-threaded: kernels must agree regardless of
-# OMP_NUM_THREADS (results are verified against hand-computed references).
+# Run the OpenMP parity group again single-threaded: kernels must agree
+# regardless of OMP_NUM_THREADS (each omp_parity test checks a parallel
+# result against a serial reference).  Only this group is re-run: the other
+# tests write fixed temp-file names and would race under ctest -j.
 if(SAMCORE_ENABLE_OPENMP)
   add_test(NAME samcore_tests_single_threaded
     COMMAND samcore_tests --gtest_filter=omp_parity.*)

@@ -1,9 +1,8 @@
 import os
 
-import numpy as np
 import pytest
 
-from samcore import SAMHeader, SAMLabels, SAMScan
+from samcore import SAMScan
 
 # testdata directory (tests/data under the repo root); overridable via env
 _DATA_DIR = os.environ.get(
@@ -23,24 +22,3 @@ needs_h5samd = pytest.mark.skipif(not os.path.exists(H5SAMD_PATH),
 def h5():
     """A handler loaded from the sample .h5sam test data."""
     return SAMScan(H5_PATH)
-
-
-def make_header(n_signals, scanlen, cols=1):
-    """Minimal header for testing (samcore has no version field)."""
-    return SAMHeader(scanspline=cols, nlines=n_signals // cols,
-                     scanlen=scanlen, samplerate=1000.0, tzero=0,
-                     resolution=1.0)
-
-
-def make_handler(n_signals=10, scanlen=100, cols=1, labels=None,
-                 label_names=None):
-    """Build a handler with int8 data (samcore stores signal data as int8)."""
-    data = np.random.default_rng(42).integers(
-        -128, 127, size=(n_signals, scanlen)).astype(np.int8)
-    if labels is None:
-        labels = np.zeros(n_signals, dtype=np.int8)
-    if label_names is None:
-        label_names = ["healthy"]
-    samlabels = SAMLabels(labels, label_names)
-    header = make_header(n_signals, scanlen, cols)
-    return SAMScan.handler_from_data(data, header, samlabels=samlabels)

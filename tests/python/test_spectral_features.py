@@ -106,19 +106,13 @@ def test_nonzero_fmin_band():
     assert f[0] >= 3e6 and f[-1] <= 20e6
 
 
-def test_empty_signal_set_and_validation():
+def test_empty_signal_set():
     X = np.zeros((0, 512), dtype=np.float32)
     F, f, t = samcore.utils.spectrogram_features(X, 1e6)
     assert F.shape == (0, f.size * t.size)
     Fz, _, _ = samcore.utils.spectrogram_features(
         np.zeros((1, 512), dtype=np.float32), 1e6, l1_normalize=True)
     assert np.all(Fz == 0.0)
-    with pytest.raises(ValueError, match="Unknown window"):
-        samcore.utils.spectrogram_features(
-            np.zeros((1, 512), dtype=np.float32), 1e6, window="boxcar")
-    with pytest.raises(ValueError, match="fs must be"):
-        samcore.utils.spectrogram_features(
-            np.zeros((1, 512), dtype=np.float32), 0.0)
 
 
 def test_dataset_method_and_samplerate_override():

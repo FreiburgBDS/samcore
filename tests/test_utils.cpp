@@ -1,28 +1,11 @@
 #include <gtest/gtest.h>
 
-#include <cstring>
+#include <cmath>
 
-#include <samcore/signal/kernels.hpp>
 #include <samcore/utils.hpp>
-
 
 using namespace samcore;
 using namespace samcore::utils;
-
-namespace {
-
-array2d<float> make_signal(size_t rows, size_t cols) {
-    array2d<float> d(rows, cols);
-    for (size_t i = 0; i < rows; ++i) {
-        for (size_t j = 0; j < cols; ++j) {
-            d[i][j] = static_cast<float>(std::sin(0.1 * static_cast<double>(j)) *
-                                         (1.0 + 0.1 * static_cast<double>(i)));
-        }
-    }
-    return d;
-}
-
-} // namespace
 
 TEST(utils, KurtOfGaussianApprox) {
     // uniform-ish data has kurtosis below 3, pure tone ~ 1.5

@@ -1,26 +1,19 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include <samcore/sam_scan.hpp>
+#include <samcore/signal/kernels.hpp>
 
 // OpenMP correctness: kernels must produce identical results regardless of
-// thread count.  Results are checked against hand-computed references; the
-// suite is also run with OMP_NUM_THREADS=1 via ctest.
+// thread count.  Every test compares a parallel (multi-row) result against a
+// serial reference, either hand-computed or the same kernel run one row at a
+// time (below every OpenMP threshold).  ctest runs this group a second time
+// with OMP_NUM_THREADS=1.
 
 using namespace samcore;
 
 namespace {
-
-std::string sha1(const std::vector<std::int8_t>& data) {
-    // Deterministic FNV-1a hash over the raw bytes (order preserved).
-    uint64_t h = 1469598103934665603ull;
-    for (auto v : data) {
-        h ^= static_cast<uint8_t>(v);
-        h *= 1099511628211ull;
-    }
-    char buf[24];
-    std::snprintf(buf, sizeof(buf), "%016llx", (unsigned long long)h);
-    return std::string(buf);
-}
 
 sam_scan make_scan(std::int64_t nlines, std::int64_t cols,
                    std::int64_t scanlen) {
@@ -34,6 +27,15 @@ sam_scan make_scan(std::int64_t nlines, std::int64_t cols,
         }
     }
     return sam_scan::from_data(std::move(data), header);
+}
+
+// Row `s` of the scan as a single-row float matrix.
+array2d<float> row_as_float(const sam_scan& h, size_t s) {
+    array2d<float> out(1, h.data().cols());
+    for (size_t j = 0; j < out.cols(); ++j) {
+        out[0][j] = static_cast<float>(h.data()[s][j]);
+    }
+    return out;
 }
 
 } // namespace
@@ -66,25 +68,55 @@ TEST(omp_parity, AlignZgate) {
 }
 
 TEST(omp_parity, DownsampleMean) {
+    constexpr size_t factor = 8;
     auto h = make_scan(4, 4, 256);
-    auto d = h.downsampled(8, downsample_mode::mean);
-    EXPECT_EQ(d.scanlen(), 32);
-    EXPECT_EQ(d.data().rows(), 16);
+    auto d = h.downsampled(factor, downsample_mode::mean);
+    ASSERT_EQ(d.scanlen(), 32);
+    for (size_t s = 0; s < h.data().rows(); ++s) {
+        for (size_t i = 0; i < 32; ++i) {
+            double acc = 0.0;
+            for (size_t k = 0; k < factor; ++k) {
+                acc += h.data()[s][i * factor + k];
+            }
+            // same summation order and truncation as the kernel
+            EXPECT_EQ(d.data()[s][i],
+                      static_cast<std::int8_t>(acc / static_cast<double>(factor)))
+                << "scan " << s << " sample " << i;
+        }
+    }
 }
 
-TEST(omp_parity, PreprocessingAndSpectral) {
+TEST(omp_parity, StftMatchesPerRow) {
     auto h = make_scan(6, 6, 512);
-    auto st = h.compute_stft(128, 64);
-    EXPECT_EQ(st.zxx.size0(), 36);
-    auto p = h.psd(128, 64);
-    EXPECT_EQ(p.psd.rows(), 36);
+    const auto st = h.compute_stft(128, 64);
+    const size_t nf = st.zxx.size1();
+    const size_t nt = st.zxx.size2();
+    ASSERT_EQ(st.zxx.size0(), h.data().rows());
+    for (size_t s = 0; s < h.data().rows(); ++s) {
+        const auto ref = signal::stft(row_as_float(h, s), 100.0e6, 128, 64);
+        ASSERT_EQ(ref.zxx.size1(), nf);
+        ASSERT_EQ(ref.zxx.size2(), nt);
+        for (size_t k = 0; k < nf * nt; ++k) {
+            const auto a = st.zxx.flat()[s * nf * nt + k];
+            const auto b = ref.zxx.flat()[k];
+            ASSERT_TRUE(std::isfinite(a.real()) && std::isfinite(a.imag()));
+            EXPECT_NEAR(a.real(), b.real(), 1e-5f * (1.0f + std::abs(b)));
+            EXPECT_NEAR(a.imag(), b.imag(), 1e-5f * (1.0f + std::abs(b)));
+        }
+    }
 }
 
-TEST(omp_parity, StftFinite) {
-    auto h = make_scan(8, 8, 512);
-    auto st = h.compute_stft(128, 64);
-    for (auto v : st.zxx.flat()) {
-        EXPECT_TRUE(std::isfinite(v.real()));
-        EXPECT_TRUE(std::isfinite(v.imag()));
+TEST(omp_parity, PsdMatchesPerRow) {
+    auto h = make_scan(6, 6, 512);
+    const auto p = h.psd(128, 64);
+    ASSERT_EQ(p.psd.rows(), h.data().rows());
+    for (size_t s = 0; s < h.data().rows(); ++s) {
+        const auto ref = signal::welch_psd(row_as_float(h, s), 100.0e6, 128, 64);
+        ASSERT_EQ(ref.psd.cols(), p.psd.cols());
+        for (size_t k = 0; k < p.psd.cols(); ++k) {
+            EXPECT_NEAR(p.psd[s][k], ref.psd[0][k],
+                        1e-5f * (1.0f + std::abs(ref.psd[0][k])))
+                << "scan " << s << " bin " << k;
+        }
     }
 }

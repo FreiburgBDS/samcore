@@ -171,6 +171,14 @@ public:
     // Data in [-1, 127/128] as float32.
     [[nodiscard]] array2d<float> normalized_data() const;
 
+    // Signal data in volts: data * header().volts_per_lsb(), multiplied by
+    // polarity_sign() when fix_polarity and divided by gain_linear() when
+    // input_referred (volts at the receiver input, before gain).  Throws
+    // std::invalid_argument when the header's input_range_v is unset or not
+    // finite and positive (or gain_db is non-finite with input_referred).
+    [[nodiscard]] array2d<float> volts(bool input_referred = false,
+                                       bool fix_polarity = true) const;
+
     // Conventional time of flight: the sample of the analytic-envelope peak
     // (Hilbert magnitude) of every A-scan within the [start, end) window,
     // expressed in ns on the handler's time scale (tzero + sample *
@@ -227,6 +235,13 @@ public:
     void downsample(size_t factor, downsample_mode mode = downsample_mode::decimate);
     [[nodiscard]] sam_scan downsampled(size_t factor,
                                        downsample_mode mode = downsample_mode::decimate) const;
+
+    // Undo a stored signal inversion: when polarity_positive == false every
+    // sample is negated (-128 saturates to 127, as in image_absmax) and
+    // polarity_positive becomes true.  No-op for positive or unknown
+    // polarity.
+    void normalize_polarity();
+    [[nodiscard]] sam_scan normalized_polarity() const;
 
     // Spatial rotation by 90/180/270 degrees clockwise; per-scan labels
     // and starts follow the moved signals.

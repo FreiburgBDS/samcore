@@ -254,6 +254,7 @@ TEST(signal, StftShape) {
     EXPECT_EQ(res.zxx.size1(), 129);
     EXPECT_EQ(res.zxx.size2(), 14);
     EXPECT_NEAR(res.f.back(), 50.0e6, 1e-3);
+    EXPECT_THROW((void)stft(data, 100.0e6, 2001, 128), std::invalid_argument);
 }
 
 TEST(signal, StftWindowSumNormalization) {

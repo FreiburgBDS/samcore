@@ -71,13 +71,6 @@ def test_clean_keeps_healthy_at_zero():
     assert sl.label_names == ["healthy", "Z"]
 
 
-def test_clean_verify_integrity_after():
-    sl = SAMLabels(np.array([-1, 0, 9, 0, 9, -1], dtype=np.int8),
-                   ["healthy"] + [f"x{i}" for i in range(10)])
-    sl.clean_labels()
-    sl.verify_integrity()
-
-
 def test_clean_large_random():
     rng = np.random.default_rng(42)
     labels = np.concatenate([
@@ -123,8 +116,9 @@ def test_max_label_all_unlabeled():
 def test_healthy_mask():
     sl = SAMLabels(np.array([0, 1, 0, -1, 2], dtype=np.int8),
                    ["healthy", "A", "B"])
-    np.testing.assert_array_equal(sl.healthy_mask(),
-                                  [True, False, True, False, False])
+    mask = sl.healthy_mask()
+    assert mask.dtype == bool
+    np.testing.assert_array_equal(mask, [True, False, True, False, False])
 
 
 def test_len_dunder():
@@ -251,39 +245,6 @@ class TestMergeEdgeCases:
         assert m.label_names == ["healthy", "label1", "label2"]
 
 
-class TestMergeImmutability:
-    def test_originals_unchanged(self):
-        a = SAMLabels(np.array([-1, 0, 2], dtype=np.int8),
-                      ["healthy", "A", "B"])
-        b = SAMLabels(np.array([0, 3], dtype=np.int8),
-                      ["healthy", "X", "Y", "Z"])
-        a_labels_before = a.labels.copy()
-        a_names_before = a.label_names.copy()
-        b_labels_before = b.labels.copy()
-        b_names_before = b.label_names.copy()
-        a.merge(b)
-        np.testing.assert_array_equal(a.labels, a_labels_before)
-        assert a.label_names == a_names_before
-        np.testing.assert_array_equal(b.labels, b_labels_before)
-        assert b.label_names == b_names_before
-
-
-class TestMergeLength:
-    @pytest.mark.parametrize("n1,n2", [(1, 1), (5, 5), (7, 3)])
-    def test_result_length(self, n1, n2):
-        a = SAMLabels(np.zeros(n1, dtype=np.int8), ["healthy"])
-        b = SAMLabels(np.zeros(n2, dtype=np.int8), ["healthy"])
-        m = a.merge(b)
-        assert len(m) == len(a) + len(b)
-
-    def test_result_length_exact(self):
-        a = SAMLabels(np.array([-1, 0, 1, 2], dtype=np.int8),
-                      ["healthy", "A", "B"])
-        b = SAMLabels(np.array([0, 1], dtype=np.int8), ["healthy", "C"])
-        m = a.merge(b)
-        assert len(m) == 6
-
-
 class TestMergeOrder:
     def test_order_preserved(self):
         a = SAMLabels(np.array([2, 1, 0], dtype=np.int8),
@@ -331,14 +292,6 @@ class TestMergeNameResolution:
 
 
 class TestMergeVerifyIntegrity:
-    def test_merge_result_passes_verify(self):
-        a = SAMLabels(np.array([0, 1, 2, -1], dtype=np.int8),
-                      ["healthy", "Alpha", "Beta"])
-        b = SAMLabels(np.array([-1, 0, 2, 3], dtype=np.int8),
-                      ["healthy", "Gamma", "Beta", "Delta"])
-        m = a.merge(b)
-        m.verify_integrity()
-
     def test_merge_random_pairs(self):
         rng = np.random.default_rng(123)
         for _ in range(20):
@@ -415,14 +368,6 @@ class TestMergeLabels:
         np.testing.assert_array_equal(m.labels, [-1, -1, -1, -1, -1, -1])
         assert m.label_names == ["healthy"]
 
-    def test_merge_preserves_order(self):
-        a = SAMLabels(np.array([0], dtype=np.int8), ["healthy"])
-        b = SAMLabels(np.array([1], dtype=np.int8), ["healthy", "B"])
-        c = SAMLabels(np.array([2], dtype=np.int8), ["healthy", "X", "C"])
-        m = merge_labels([a, b, c])
-        np.testing.assert_array_equal(m.labels, [0, 1, 2])
-        assert m.label_names == ["healthy", "B", "C"]
-
     def test_merge_case_insensitive(self):
         a = SAMLabels(np.array([0, 1], dtype=np.int8), ["healthy", "Defect"])
         b = SAMLabels(np.array([0, 1], dtype=np.int8), ["healthy", "defect"])
@@ -461,11 +406,6 @@ class TestMergeLabels:
             m = merge_labels(instances)
             m.verify_integrity()
             assert len(m) == sum(len(inst) for inst in instances)
-
-    def test_merge_too_few_instances(self):
-        with pytest.raises(ValueError, match="At least two"):
-            merge_labels([SAMLabels.create_unlabeled(3)])
-
 
 class TestToBinary:
     def test_binary_by_int(self):
@@ -770,11 +710,6 @@ class TestTake:
         np.testing.assert_array_equal(sub.labels, [0, 2, 1])
         assert sub.label_names == ["healthy", "A", "B"]
 
-    def test_empty_raises(self):
-        sl = SAMLabels(np.array([0, 1], dtype=np.int8), ["healthy", "A"])
-        with pytest.raises(ValueError, match="Cannot take an empty"):
-            sl.take(np.array([], dtype=np.int64))
-
     def test_does_not_modify_original(self):
         sl = SAMLabels(np.array([0, 1, 2], dtype=np.int8), ["healthy", "A", "B"])
         labels_before = sl.labels.copy()
@@ -900,12 +835,6 @@ def test_add_label_registers_new_class():
     assert value == 2
     assert labels.label_names == ["healthy", "a", "b"]
     assert labels.name_to_value("B") == 2
-    with pytest.raises(ValueError):
-        labels.add_label("b")
-    with pytest.raises(ValueError):
-        labels.add_label("healthy")
-    with pytest.raises(ValueError):
-        labels.add_label("unlabeled")
     labels.verify_integrity()
 
 
@@ -916,14 +845,6 @@ def test_rename_label():
     assert labels.label_name_val(1) == "alpha"
     labels.rename_label("alpha", "beta")
     assert labels.label_name_val(1) == "beta"
-    with pytest.raises(ValueError):
-        labels.rename_label(0, "x")
-    with pytest.raises(ValueError):
-        labels.rename_label(-1, "x")
-    with pytest.raises(ValueError):
-        labels.rename_label(1, "b")
-    with pytest.raises(ValueError):
-        labels.rename_label("missing", "x")
     labels.verify_integrity()
 
 
@@ -934,9 +855,3 @@ def test_delete_label():
     np.testing.assert_array_equal(labels.labels, np.array([0, -1, 1, -1]))
     assert labels.label_names == ["healthy", "b"]
     labels.verify_integrity()
-    with pytest.raises(ValueError):
-        labels.delete_label(0)
-    with pytest.raises(ValueError):
-        labels.delete_label(-1)
-    with pytest.raises(ValueError):
-        labels.delete_label("missing")

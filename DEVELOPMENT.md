@@ -200,6 +200,18 @@ The two formats are the core of the package:
   | `downsample_factor` | decimation factor already applied | — |
   | `interpolated`, `quality` | acquisition flags | — |
   | `mode`, `transducer_in`, `transducer_through`, `cellid` | acquisition strings | — |
+  | `input_range_v` | ADC full-scale amplitude: int8 `[-127, 127]` spans `[-input_range_v, +input_range_v]` (`-128` is one step beyond) | V |
+  | `gain_db` | receiver gain | dB |
+  | `polarity_positive` | signal polarity; `false` means the stored signal is inverted | — |
+
+  On read, an optional attribute of an unexpected type is kept in `extra`
+  instead of being coerced.  Samples are always one signed byte, so `input_range_v`
+  alone fixes the amplitude scale: `SAMHeader.volts_per_lsb` is derived as
+  `input_range_v / 127` and is not stored (ADC bit depth is not stored
+  either).  The fields are stored as given; a finite, positive
+  `input_range_v` (and finite `gain_db`) is only required by the helpers
+  that use them (`volts_per_lsb`, `counts_to_volts`, `SAMScan.volts()`, ...),
+  which raise otherwise.  `normalize_polarity()` applies the polarity.
 
   Arbitrary extra attributes are preserved on round-trip.  Spectral APIs
   return frequency bins in **Hz** and STFT/spectrogram time bins in
